@@ -410,7 +410,7 @@ func check(o *Opts) int {
 	dur := time.Since(start)
 	logPath := ""
 	if o.Log {
-		logPath = appendLog(ni, results, v, dur)
+		logPath = saveRun(o, ni, results, v, dur)
 	}
 	pr.summary(v, len(results), dur, ni, logPath)
 	return v.exit
@@ -558,65 +558,6 @@ func verdict(rs []Result, o *Opts) Verdict {
 	return v
 }
 
-// ---------------------------------------------------------------- log + history
-
-func logFile() string {
-	if p := os.Getenv("NETCHECK_LOG_FILE"); p != "" {
-		return p
-	}
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
-		h, _ := os.UserHomeDir()
-		base = filepath.Join(h, ".local", "state")
-	}
-	return filepath.Join(base, "netcheck", "runs.jsonl")
-}
-
-type runRec struct {
-	TS      time.Time `json:"ts"`
-	Version string    `json:"version"`
-	OS      string    `json:"os"`
-	NetID   string    `json:"netid"`
-	Domain  string    `json:"dhcp_domain,omitempty"`
-	DurMS   float64   `json:"dur_ms"`
-	Exit    int       `json:"exit"`
-	Notes   []string  `json:"notes"`
-	Results []Result  `json:"results"`
-}
-
-func netID(ni *NetInfo) string {
-	switch {
-	case ni == nil:
-		return "?"
-	case ni.GWMAC != "":
-		return ni.GWMAC
-	case ni.GW4 != "":
-		return "gw:" + ni.GW4
-	}
-	return "none"
-}
-
-func appendLog(ni *NetInfo, rs []Result, v Verdict, dur time.Duration) string {
-	p := logFile()
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return ""
-	}
-	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	rec := runRec{TS: time.Now(), Version: version, OS: runtime.GOOS, NetID: netID(ni),
-		DurMS: ms(dur), Exit: v.exit, Notes: v.notes, Results: rs}
-	if ni != nil && ni.DHCP != nil {
-		rec.Domain = ni.DHCP.Domain
-	}
-	if json.NewEncoder(f).Encode(rec) != nil {
-		return ""
-	}
-	return p
-}
-
 func runExternal(cmd string, args []string) int {
 	bin := "netcheck-" + cmd
 	path := ""
@@ -637,7 +578,7 @@ func runExternal(cmd string, args []string) int {
 	}
 	c := exec.Command(path, args...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	c.Env = append(os.Environ(), "NETCHECK_VERSION="+version, "NETCHECK_LOG_FILE="+logFile())
+	c.Env = append(os.Environ(), "NETCHECK_VERSION="+version, "NETCHECK_LOG_FILE="+logFile(), "NETCHECK_DB="+dbPath())
 	if err := c.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
