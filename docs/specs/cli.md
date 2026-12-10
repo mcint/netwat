@@ -72,15 +72,49 @@ Phases run in this order: `reach,dns,pub,net,wifi,arp`.
 
 The remaining positionals are names to resolve (`netcheck dns github.com`). `--phases=TOKEN` is the flag form.
 
+**Probe filters:** `PHASES:FILTER[:FILTER…]` narrows what runs inside the selected phases. A leading `:` with no phases (`:quad9`) applies the filter to every phase. Each comma-separated part carries its own filters: `reach:4,dns:cf`.
+
+| filter word | dimension | matches |
+|---|---|---|
+| `quad9` `q9`, `cloudflare` `cf`, `google`, `opendns`, `ipify`, a captive endpoint name (`apple`, `firefox`, …) | provider | a target's or method's label |
+| `4` `v4`, `6` `v6` | family | the row's family |
+| `gw` `gateway`, `internet`, `system` `sys`, `public`, `lan`, `tailnet` `ts`, `stub`, `os`, `custom` | class | the row's class |
+| `tcp`, `icmp`, `captive`, `lookup`, `canary` | kind | the row's kind |
+| an IP address | target | runs the phase against that address only, even one outside the profile (`reach:9.9.9.10`, `dns:192.168.1.1`) |
+| a hostname (has a dot) | name | the name to resolve (`dns:github.com`). Same as a positional name |
+
+- **Combining:** words from different dimensions AND, and words from the same dimension OR. So `dns:cf:quad9:4` means Cloudflare or Quad9, over v4.
+- **Where filters apply:** they decide what is *spawned*, not just what is printed. Implicit dependencies are never filtered.
+- **Errors:** an unknown word is a usage error (exit 3), and the message lists the known words.
+- **No match:** a filter that matches nothing in a selected phase gives that phase the "no checks ran" note (see Verdict).
+
+**Escalation:** a `+` suffix on a part (`dns+`, `arp:gw+`) runs the part first. If any of its rows fails, every phase *before* the part's first phase is then run, unfiltered, in a second pass. The verdict covers both passes. `escalate` is also a setting (`--escalate`, `NETCHECK_ESCALATE`, `"escalate": true`) that applies `+` to every part. It's off by default. The second pass prints under `── escalated: dns failed → reach`.
+
 **Profile:** `quick` by default (the env form is `NETCHECK_PROFILE`).
 
 | profile | reach targets | public resolvers | `pub` methods |
 |---|---|---|---|
-| `quick` | Quad9 v4/v6 and Cloudflare v4 | Quad9 | one DNS method per family |
+| `quick` | Quad9 v4/v6 | Quad9 v4/v6 | Cloudflare, one per family |
 | `all` | Quad9 9.9.9.9 and 149.112.112.112, Cloudflare, Google; v6 Quad9, Cloudflare, Google | the same set | every method, plus an HTTPS cross-check |
 | named | from `config.json` `profiles.<name>` (schema below) | … | … |
 
 - **Every profile includes:** the system resolver, and every LAN, tailnet and stub resolver.
+- **One target by default:** redundant providers are noise when you are debugging, so `quick` asks one provider per family. Filters (`reach:cf`) or `all` reach the rest.
+- **Captive portal:** one endpoint by default, the platform's own (macOS: `apple`). Probing a Linux distribution's endpoint from a Mac stands out, so other endpoints run only when asked (`reach:captive:firefox`), or from a profile (`"captive": ["apple", "firefox"]`).
+
+  | name | URL | expects |
+  |---|---|---|
+  | `apple` | `http://captive.apple.com/hotspot-detect.html` | body contains `Success` |
+  | `firefox` | `http://detectportal.firefox.com/canonical.html` | 200, body contains `success` |
+  | `gnome` | `http://nmcheck.gnome.org/check_network_status.txt` | body `NetworkManager is online` |
+  | `kde` | `http://networkcheck.kde.org/` | body `OK` |
+  | `ubuntu` | `http://connectivity-check.ubuntu.com/` | 204 |
+  | `fedora` | `http://fedoraproject.org/static/hotspot.txt` | body `OK` |
+  | `arch` | `http://ping.archlinux.org/nm-check.txt` | body `NetworkManager is online` |
+  | `android` | `http://connectivitycheck.gstatic.com/generate_204` | 204 |
+  | `windows` | `http://www.msftconnecttest.com/connecttest.txt` | body `Microsoft Connect Test` |
+
+  The platform default is `apple` on darwin. On Linux it is NetworkManager's configured `[connectivity] uri` if readable, else the `/etc/os-release` ID's endpoint, else `gnome`. On Windows it is `windows`.
 - **Probe footprint** is a design input. Fewer destinations, no TLS (Transport Layer Security) where a plain probe answers the question, and no repeated hits on LAN DNS.
 
 **Named profiles:** `{"extends": "quick", "reach": ["google=8.8.8.8", "1.1.1.1"], "dns": ["quad9=2620:fe::fe"]}`.
@@ -122,6 +156,13 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Row order within a phase:** by kind, then class (internet before gateway; system, public, lan, tailnet, stub, os, custom), then family (4 before 6), then name.
 - **`json`** (`--json`): one JSONL `result` record per row (hints go in a `cmd` field), then a `summary` record.
 - **Footer:** chips, notes, the history location, and the exit code: 0 ok, 1 warn, 2 broken, 3 usage.
+- **Nothing ran is never "all good":**
+  - With zero result rows, the verdict is a yellow `nothing ran — no checks selected or configured`, and the exit code is 1.
+  - A selected phase that emitted no rows (because of a filter, or because it isn't built for this OS) adds the note `<phase>: no checks ran`, also exit 1.
+- **No route is not broken:**
+  - A probe whose family has no route (`no route to host`, `network is unreachable`) is a Skip: `no IPv6 route`, dim, not red.
+  - A family whose rows are all skipped shows its chip as `–`.
+  - The note `no IPv6 route (v4-only network)` doesn't raise the exit code. A v6 failure *with* a route stays red.
 - **Chips:**
   - `v4 v6 gw portal`: reach
   - `dns-sys dns-pub dns-lan dns-ts nx`: dns
@@ -138,6 +179,7 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
   - **`rows`:** one row per result.
   - **`raw`:** the stdout of every external command (`route`, `arp -an`, `ndp -an`, `ipconfig getpacket`, `scutil --dns`/`--nwi`, `system_profiler SPAirPortDataType -json`, …), content-addressed by sha256 so unchanged output is stored once.
 - **Collect more:** when a command has run anyway, keep its whole output.
+- **Own MAC:** each run records the MAC address of its default-route interface and whether it is locally administered (private or rotated). `history -by-net` lists the own MACs seen on each network, so MAC changes show up over time.
 - **Retention:** generous, and nothing is pruned by default. The footer notes when the database passes 1 GiB. Log rotation comes later.
 - **Migration:** v0.5 `runs.jsonl` is imported once, on first open.
 - **Backends** (decided 2026-12-10: both):
@@ -181,7 +223,14 @@ Contrast (Selection): the gateway's **self-advertised name** comes from the firs
 
 The PTR lookup uses netcheck's own wire code: some routers answer without the RD/RA flags, and Go's resolver drops those answers. It asks the DHCP DNS server first, then the gateway. `dns-sd` runs at the same time and stops at its first PTR line.
 
-The OUI (Organizationally Unique Identifier) vendor comes from an on-disk database, the first found of `~/.config/netcheck/oui.txt`, Wireshark `manuf`, or nmap `nmap-mac-prefixes`. No table is embedded. The default view also shows a v6 gateway row when there is a v6 default route. Under `-v`, the neighbour list leaves out permanent, broadcast and multicast entries.
+The row shows the OUI (Organizationally Unique Identifier) prefix and its vendor (`e8:2c:6d SmartRG`), or `private` when the MAC is locally administered. The vendor comes from an on-disk database. No table is embedded, and nothing is fetched during a run. The first file found wins:
+1. `$NETCHECK_OUI`
+2. `~/.config/netcheck/oui.txt`
+3. the cache `$XDG_CACHE_HOME/netcheck/manuf`
+4. Homebrew `share/wireshark/manuf`, `share/arp-scan/ieee-oui.txt` and `share/nmap/nmap-mac-prefixes`
+5. Linux `/usr/share/ieee-data/oui.txt`, `/usr/share/hwdata/oui.txt`, `/usr/share/misc/oui.txt`, `/usr/share/arp-scan/ieee-oui.txt` and `/usr/share/nmap/nmap-mac-prefixes`
+
+With no database, the row's hint is `netcheck oui update`. The default view also shows a v6 gateway row when there is a v6 default route. Under `-v`, the neighbour list leaves out permanent, broadcast and multicast entries.
 
 ### `wifi`
 
@@ -195,6 +244,13 @@ SSID and BSSID may come back redacted unless the terminal has Location Services 
 Contrast (Selection): `system_profiler` takes about 3.7s, so it runs only under profile `all` (and so `check`) or with `-v`, capped at 2×`-t`. `quick` reads only `getsummary` (instant: link and security) and hints at `system_profiler`. This keeps the default run near 0.1s. On macOS 15.8.3, `system_profiler` returns channel, PHY, signal and noise, rate, MCS and country without permission, but never a BSSID.
 
 Contrast (Output): one compact row in the default view. `-v` gives one row per field. A signal at or below -75 dBm, or no association, is a Warn.
+
+### `oui [path | update | clear]`
+
+Contrast (Record): local cache management, never logged.
+- **`path`** (the default) prints which database is in use, with its age and entry count.
+- **`update`** fetches Wireshark's generated `manuf` from `https://www.wireshark.org/download/automated/data/manuf` into the cache. This is a single plain GET, the only fetch netcheck makes outside a check.
+- **`clear`** removes the cache.
 
 ### `history [-n N] [--by-net]` · `history diff [A] [B]`
 
