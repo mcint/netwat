@@ -79,7 +79,7 @@ func (l *listFlag) Set(v string) error { *l = append(*l, strings.Split(v, ",")..
 func main() { os.Exit(cli(os.Args[1:])) }
 
 func cli(args []string) int {
-	cmd := "check"
+	cmd := "netcheck" // bare: profile quick; only an explicit `check` means all
 	if len(args) > 0 {
 		switch args[0] {
 		case "-V", "--version":
@@ -95,7 +95,7 @@ func cli(args []string) int {
 		return runCheck("phases", append([]string{cmd}, args...))
 	}
 	switch cmd {
-	case "check":
+	case "netcheck", "check":
 		return runCheck(cmd, args)
 	case "history":
 		return runHistory(args)
@@ -206,7 +206,7 @@ func runCheck(cmd string, args []string) int {
 		if len(rest) == 0 {
 			break
 		}
-		if phaseTok == "" && cmd == "check" && len(names) == 0 {
+		if phaseTok == "" && cmd != "phases" && len(names) == 0 {
 			if _, ok, _ := parsePhases(rest[0]); ok {
 				phaseTok, args = rest[0], rest[1:]
 				continue
