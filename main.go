@@ -20,8 +20,6 @@ import (
 	"time"
 )
 
-const version = "0.5.0"
-
 type Status string
 
 const (

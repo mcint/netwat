@@ -30,6 +30,7 @@ The parser fixtures are hand-written. Real macOS captures go in `testdata/`, wit
 3. **Narrow first.** Any fix is dry-run by default and carries a blast tag B0–B6 (handoff §4.2). Probes have a footprint too: be gentle with LAN DNS.
 4. **Spec → test → code.** A user-visible change edits `docs/specs/cli.md` in the same commit or an earlier one. Parser changes ship with fixtures.
 5. **Commits:** Conventional with a scope (`feat(dns,print): …`), small, each passing vet and test.
+6. **Versioning:** bump `baseVersion` in `version.go` with every landed change, at least the patch. Builds append `+<rev>[.dirty]` automatically. `-ldflags "-X main.devN=$(git rev-list --count HEAD)"` adds `.devN`.
 
 ## VCS
 
