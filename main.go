@@ -413,7 +413,7 @@ func check(o *Opts) int {
 	dur := time.Since(start)
 	logPath := ""
 	if o.Log {
-		logPath = appendLog(ni, results, v, dur)
+		logPath = saveRun(o, ni, results, v, dur)
 	}
 	pr.summary(v, len(results), dur, ni, logPath)
 	return v.exit
@@ -683,7 +683,7 @@ func runExternal(cmd string, args []string) int {
 	}
 	c := exec.Command(path, args...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	c.Env = append(os.Environ(), "NETCHECK_VERSION="+version, "NETCHECK_LOG_FILE="+logFile())
+	c.Env = append(os.Environ(), "NETCHECK_VERSION="+version, "NETCHECK_LOG_FILE="+logFile(), "NETCHECK_DB="+dbPath())
 	if err := c.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
