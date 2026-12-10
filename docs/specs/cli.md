@@ -133,6 +133,12 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Collect more:** when a command has run anyway, keep its whole output.
 - **Retention:** generous, and nothing is pruned by default. The footer notes when the database passes 1 GiB. Log rotation comes later.
 - **Migration:** v0.5 `runs.jsonl` is imported once, on first open.
+- **Backends** (decided 2026-12-10: both):
+  - **Default:** the `sqlite3` CLI (≥3.33 for `-json`; macOS bundles 3.43.2), run with `-safe -init /dev/null`, one transaction per run, and parameters bound by literal quoting. No Go dependencies. About 9.5ms per save.
+  - **`-tags modernc`:** `modernc.org/sqlite` (pure Go, no cgo), pinned to v1.36.0 to keep the `go 1.22` floor. About 1.6ms per save, and +4–6MB on the binary.
+  - **Shared:** both sit behind one three-method `store` interface and one test suite, and a db written by one backend reads with the other.
+  - **Raw output** is stored as TEXT. NUL and invalid UTF-8 become U+FFFD.
+- **Location:** `$NETCHECK_DB` overrides the path. Plugins get both `NETCHECK_DB` and `NETCHECK_LOG_FILE`.
 
 ## Commands
 
@@ -176,7 +182,7 @@ SSID and BSSID may come back redacted unless the terminal has Location Services 
 
 ### `history [-n N] [--by-net]` · `history diff [A] [B]`
 
-Contrast (Record): read-only, and never logged. `diff` defaults to the last two runs and shows a per-phase row diff, plus a unified diff of the raw outputs that changed.
+Contrast (Record): read-only, and never logged. `diff` defaults to the last two runs (A and B are run ids, or negative offsets such as `-1`). It shows a per-phase row diff that ignores ms jitter, plus a unified diff (stdlib Myers) of the raw outputs that changed. `-by-net` lists the most recent network first.
 
 ### `where` (plugin `netcheck-where`)
 
@@ -187,15 +193,15 @@ Contrast: an external plugin, because there is no stock macOS CLI for CoreLocati
 | feature | status |
 |---|---|
 | phases reach/net/dns, arrival order, JSONL, opt-in JSONL log | done (v0.5) |
-| phase order `reach,dns,pub,net,wifi,arp`, reorder buffer | spec |
-| phase tokens (list, `..x`, `x..`, `x..y`), implicit deps | spec |
-| `quick` default / `check` = `all` / named profiles | spec |
-| config layers with on/off at each (`config.json`, env, flag) | spec |
-| `-v` / `-vv` / `-vvv` | spec |
-| hints, `--explain`, `--focus` highlight | spec |
+| phase order `reach,dns,pub,net,wifi,arp`, reorder buffer | done (0.5.3) |
+| phase tokens (list, `..x`, `x..`, `x..y`), implicit deps | done (0.5.1) |
+| `quick` default / `check` = `all` / named profiles | done (0.5.2) |
+| config layers with on/off at each (`config.json`, env, flag) | done (0.5.1) |
+| `-v` / `-vv` / `-vvv` | done (0.5.3) |
+| hints, `--explain`, `--focus` highlight | done (0.5.3) |
 | `pub`, `wifi`, `arp` (gateway identity, full table) | spec |
-| SQLite history, raw capture, `history diff`, JSONL import | spec |
-| interface filter `-i` | spec |
+| SQLite history, raw capture, `history diff`, JSONL import | done (0.5.4) |
+| interface filter `-i` | done (0.5.2) |
 | IP range tinting, `netcheck-where` | concept |
 
 ## Parked: the resolver (separate binary)
@@ -210,6 +216,4 @@ The data model sketch is in handoff §5.7.
 
 ## Open questions
 
-1. **sqlite-dep:** SQLite breaks the stdlib-only rule. The default is `modernc.org/sqlite` (pure Go, no cgo, about 6MB on the binary) as the one allowed dependency, used only for history. The alternative is shelling out to `/usr/bin/sqlite3`, which keeps zero dependencies but is clunkier and needs `sqlite3` installed on Linux.
-2. **token-vs-name:** if a positional parses as both a phase and a hostname (say, a host named `net`), the phase wins. `--` forces the names. OK?
-3. **other:** add or modify anything.
+1. **other:** add or modify anything.

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -121,6 +120,7 @@ commands
   (none)     every phase, profile quick
   check      every phase (or check PHASES), profile all — the long run
   history    summarize logged runs (-n N, -by-net)
+  history diff [A] [B]   rows + raw command output that changed (default: last two runs)
   version
   <other>    runs netcheck-<other> from ~/.config/netcheck/libexec or PATH
 
