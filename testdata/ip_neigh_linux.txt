@@ -1,0 +1,6 @@
+192.168.1.1 dev wlan0 lladdr 02:00:00:00:00:01 REACHABLE
+192.168.1.23 dev wlan0 lladdr 02:00:00:00:00:02 STALE
+192.168.1.40 dev wlan0  FAILED
+192.168.1.41 dev wlan0  INCOMPLETE
+fe80::ff:fe00:1 dev wlan0 lladdr 02:00:00:00:00:01 router REACHABLE
+fd00:0:0:1::2 dev wlan0 lladdr 02:00:00:00:00:02 STALE

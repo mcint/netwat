@@ -1,0 +1,4 @@
+DATE: ---Thu 10 Dec 2026---
+12:22:48.292  ...STARTING...
+Timestamp     A/R  Flags         IF  Name                          Type   Class  Rdata
+12:22:48.301  Add  2              14 1.1.168.192.in-addr.arpa.     PTR    IN     router-testnet.local.

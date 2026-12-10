@@ -1,0 +1,27 @@
+Neighbor                                Linklayer Address  Netif Expire    St Flgs Prbs
+fd7a:115c:a1e0::1                       (incomplete)       utun4 permanent R  
+fd00:0:0:1::6                           2:0:0:0:0:6          en0 23h46m48s S  
+fd00:0:0:1::9                           2:0:0:0:0:9          en0 23h59m39s S  
+fd00:0:0:1::a                           2:0:0:0:0:a          en0 permanent R  
+fd00:0:0:1::3                           2:0:0:0:0:3          en0 23h46m22s S  
+fe80::1%lo0                             (incomplete)         lo0 permanent R  
+fe80::ff:fe00:2%en0                     2:0:0:0:0:2          en0 23h46m0s  S  
+fe80::c9%en0                            2:0:0:0:0:9          en0 23h46m58s S  
+fe80::c7%en0                            2:0:0:0:0:7          en0 3s        R  R
+fe80::c3%en0                            2:0:0:0:0:3          en0 23h59m35s S  
+fe80::ca%en0                            2:0:0:0:0:a          en0 permanent R  
+fe80::c5%en0                            2:0:0:0:0:5          en0 18s       R  
+fe80::c4%en0                            2:0:0:0:0:4          en0 23h59m46s S  R
+fe80::c6%en0                            2:0:0:0:0:6          en0 23h46m48s S  
+fe80::ff:fe00:1%en0                     2:0:0:0:0:1          en0 23h59m39s S  R
+fe80::d0%utun0                          (incomplete)       utun0 permanent R  
+fe80::d1%utun1                          (incomplete)       utun1 permanent R  
+fe80::d2%utun2                          (incomplete)       utun2 permanent R  
+fe80::d3%utun3                          (incomplete)       utun3 permanent R  
+fe80::ff:fe00:b%awdl0                   2:0:0:0:0:b        awdl0 permanent R  
+fe80::ff:fe00:b%llw0                    2:0:0:0:0:b         llw0 permanent R  
+fe80::d5%utun5                          (incomplete)       utun5 permanent R  
+fe80::d6%utun6                          (incomplete)       utun6 permanent R  
+fe80::d7%utun7                          (incomplete)       utun7 permanent R  
+fe80::d8%utun8                          (incomplete)       utun8 permanent R  
+fe80::d4%utun4                          (incomplete)       utun4 permanent R  
