@@ -60,8 +60,9 @@ func providerOf(t target) string {
 	return t.label
 }
 
-// candidates: base, then the known public targets of the pulled providers,
-// then the IP overrides (labelled by provider when well known); deduped by IP.
+// candidates: base, then the known public targets of the pulled providers
+// for each family the base has none of that provider's (so :quad9 under
+// quick keeps quick's single Quad9 address), then the IP overrides (labelled by provider when well known); deduped by IP.
 // An explicit address runs even under -4.
 func candidates(base []target, pulled dimSet, overrides []string, no6 bool) []target {
 	seen := map[string]bool{}
@@ -72,11 +73,13 @@ func candidates(base []target, pulled dimSet, overrides []string, no6 bool) []ta
 			out = append(out, t)
 		}
 	}
+	has := map[string]bool{} // provider+family already in the base
 	for _, t := range base {
 		add(t)
+		has[t.label+t.fam] = true
 	}
-	for _, t := range allPublic {
-		if pulled[t.label] && (t.fam == "4" || !no6) {
+	for _, t := range allPublic { // the profile's own choice wins: pull only what it lacks
+		if pulled[t.label] && !has[t.label+t.fam] && (t.fam == "4" || !no6) {
 			add(t)
 		}
 	}

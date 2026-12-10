@@ -53,6 +53,8 @@ func TestReachPlan(t *testing.T) {
 		{"reach:tcp:6", "tcp internet quad9 2620:fe::fe"},
 		// a provider word pulls in its known targets, absent from quick
 		{"reach:cf", "icmp internet cloudflare 1.1.1.1; icmp internet cloudflare 2606:4700:4700::1111; tcp internet cloudflare 1.1.1.1; tcp internet cloudflare 2606:4700:4700::1111"},
+		// ...but only for a family where the profile has none of that provider: one target stays one
+		{"reach:quad9:tcp", "tcp internet quad9 2620:fe::fe; tcp internet quad9 9.9.9.9"},
 		// an IP overrides the targets
 		{"reach:9.9.9.10", "icmp internet quad9 9.9.9.10; tcp internet quad9 9.9.9.10"},
 		{"reach:192.0.2.7:icmp", "icmp internet 192.0.2.7"},
@@ -65,6 +67,26 @@ func TestReachPlan(t *testing.T) {
 		if got := specList(reachPlan(filterOpts(t, c.tok))); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.tok, got, c.want)
 		}
+	}
+}
+
+func TestCandidatesPull(t *testing.T) {
+	ips := func(ts []target) string {
+		var out []string
+		for _, t := range ts {
+			out = append(out, t.ip)
+		}
+		return strings.Join(out, " ")
+	}
+	q9 := dimSet{"quad9": true}
+	if got := ips(candidates([]target{quad9v4}, q9, nil, false)); got != "9.9.9.9 2620:fe::fe" {
+		t.Errorf("quad9 over a v4-only base: %s", got)
+	}
+	if got := ips(candidates(nil, q9, nil, false)); got != "9.9.9.9 149.112.112.112 2620:fe::fe" {
+		t.Errorf("quad9 over an empty base: %s", got)
+	}
+	if got := ips(candidates(nil, q9, []string{"2620:fe::9"}, true)); got != "9.9.9.9 149.112.112.112 2620:fe::9" {
+		t.Errorf("-4 drops pulled v6, keeps an explicit address: %s", got)
 	}
 }
 
