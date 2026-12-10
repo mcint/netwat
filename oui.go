@@ -146,7 +146,7 @@ func ouiEntry(line string) (prefix uint64, plen int, vendor string, ok bool) {
 	var key, rest string
 	if k, r, found := strings.Cut(line, "\t"); found && !strings.Contains(line, "(hex)") && !strings.Contains(line, "(base 16)") {
 		// manuf: key<TAB>short[<TAB>long]; arp-scan: key<TAB>vendor
-		key = k
+		key = strings.TrimSpace(k) // Wireshark 5.x pads the columns
 		rest, _, _ = strings.Cut(r, "\t")
 		rest = strings.TrimSpace(rest)
 	} else {
