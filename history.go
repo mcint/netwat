@@ -312,6 +312,9 @@ func loadRuns(s store, n int) ([]historyRun, error) {
 }
 
 func historyCmd(w io.Writer, args []string) int {
+	if len(args) > 0 && args[0] == "diff" {
+		return historyDiff(w, args[1:])
+	}
 	fs := flag.NewFlagSet("history", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	n := fs.Int("n", 15, "recent runs to show")

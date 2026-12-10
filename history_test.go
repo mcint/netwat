@@ -228,3 +228,81 @@ func TestHistoryEmpty(t *testing.T) {
 		t.Errorf("history must not create a db: %v", err)
 	}
 }
+
+func TestHistoryDiff(t *testing.T) {
+	isolate(t)
+	ni := &NetInfo{GWMAC: "aa:bb:cc:00:00:02"}
+	r1 := []Result{
+		{Section: "reach", Kind: "tcp", Class: "internet", Fam: "4", Name: "1.1.1.1:443", Status: OK, MS: 9.5},
+		{Section: "dns", Kind: "lookup", Class: "system", Name: "example.com", Status: OK, MS: 12, Detail: "93.184.215.14"},
+		{Section: "dns", Kind: "lookup", Class: "lan", Name: "example.com", Target: "10.0.0.1", Status: OK, MS: 5},
+		{Section: "net", Kind: "route", Name: "default", Status: Info, Detail: "10.0.0.1 en0"},
+	}
+	r2 := []Result{
+		{Section: "reach", Kind: "tcp", Class: "internet", Fam: "4", Name: "1.1.1.1:443", Status: OK, MS: 31}, // ms jitter only
+		{Section: "dns", Kind: "lookup", Class: "system", Name: "example.com", Status: Fail, MS: 2000, Detail: "timeout"},
+		{Section: "dns", Kind: "lookup", Class: "public", Name: "example.com", Target: "9.9.9.9", Status: OK, MS: 20, Detail: "93.184.215.14"},
+		{Section: "net", Kind: "route", Name: "default", Status: Info, Detail: "10.0.0.1 en0"},
+	}
+	route := RawCmd{Cmd: "netstat -rn", Out: "default 10.0.0.1 en0\n", MS: 3}
+	arp1 := RawCmd{Cmd: "arp -an", Out: "? (10.0.0.1) at aa:bb\n? (10.0.0.7) at 11:22\n", MS: 4}
+	arp2 := RawCmd{Cmd: "arp -an", Out: "? (10.0.0.1) at aa:bb\n? (10.0.0.9) at cc:dd\n", MS: 4}
+	scutil := RawCmd{Cmd: "scutil --dns", Out: "resolver #1\n", MS: 2}
+	saveRun(sampleOpts(route, arp1, scutil), ni, r1, Verdict{notes: []string{"all good"}}, time.Second)
+	saveRun(sampleOpts(route, arp2), ni, r2, Verdict{exit: 2, notes: []string{"dns"}}, time.Second)
+
+	got, code := historyOut(t, "diff")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, got)
+	}
+	head, body, _ := strings.Cut(got, "\n")
+	if !strings.HasPrefix(head, "run 1 (") || !strings.Contains(head, ") → run 2 (") {
+		t.Errorf("header: %q", head)
+	}
+	// unchanged phases (reach: ms jitter only; net) are omitted
+	want := `── dns
+  ~ lookup system example.com: ok → fail; detail "93.184.215.14" → "timeout"
+  - lookup lan example.com @10.0.0.1: ok
+  + lookup public example.com @9.9.9.9: ok 93.184.215.14
+── raw
+--- arp -an (run 1)
++++ arp -an (run 2)
+@@ -1,2 +1,2 @@
+ ? (10.0.0.1) at aa:bb
+-? (10.0.0.7) at 11:22
++? (10.0.0.9) at cc:dd
+--- scutil --dns (run 1)
++++ scutil --dns (run 2)
+@@ -1,1 +0,0 @@
+-resolver #1
+`
+	if body != want {
+		t.Errorf("diff body:\n%s\nwant:\n%s", body, want)
+	}
+
+	// explicit ids and negative offsets name the same pair
+	for _, args := range [][]string{{"diff", "1", "2"}, {"diff", "-2", "-1"}, {"diff", "-2"}, {"diff", "1"}} {
+		if g, _ := historyOut(t, args...); g != got {
+			t.Errorf("%v differs:\n%s", args, g)
+		}
+	}
+	// reversed order swaps the signs
+	rev, _ := historyOut(t, "diff", "2", "1")
+	if !strings.Contains(rev, "  + lookup lan example.com @10.0.0.1: ok\n") {
+		t.Errorf("reversed:\n%s", rev)
+	}
+	for _, bad := range [][]string{{"diff", "0"}, {"diff", "x"}, {"diff", "9"}, {"diff", "-9"}, {"diff", "1", "2", "3"}} {
+		if _, code := historyOut(t, bad...); code == 0 {
+			t.Errorf("%v: want non-zero exit", bad)
+		}
+	}
+}
+
+func TestHistoryDiffSameRun(t *testing.T) {
+	isolate(t)
+	saveRun(sampleOpts(), nil, []Result{{Section: "dns", Kind: "lookup", Name: "x", Status: OK}}, Verdict{}, 0)
+	got, code := historyOut(t, "diff", "1", "1")
+	if code != 0 || !strings.HasSuffix(got, "no row changes\nno raw changes\n") {
+		t.Errorf("exit %d:\n%s", code, got)
+	}
+}
