@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -158,7 +159,7 @@ func (r *Runner) dnsBase(ctx context.Context) {
 
 // dependent probes need NetInfo: gateway ping, DHCP-offered / tailnet / stub DNS.
 func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
-	if r.o.Sections["reach"] {
+	if r.o.Run["reach"] {
 		if ni.GW4 != "" {
 			r.spawn(func() { r.ping(ctx, "gateway", target{"gateway", ni.GW4, "4"}) })
 		}
@@ -170,7 +171,7 @@ func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 			r.spawn(func() { r.ping(ctx, "gateway", target{"gateway", gw, "6"}) })
 		}
 	}
-	if !r.o.Sections["dns"] {
+	if !r.o.Run["dns"] {
 		return
 	}
 	seen := map[string]bool{}
@@ -417,14 +418,59 @@ func readResolvConf(path string) (ns, search []string) {
 }
 
 // sh runs a helper command, best effort, capped at 1.5s; "" if missing or failing.
+// Every run is captured into the context's rawLog (history keeps whole outputs).
 func sh(ctx context.Context, name string, args ...string) string {
 	if _, err := exec.LookPath(name); err != nil {
 		return ""
 	}
 	cctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	out, _ := exec.CommandContext(cctx, name, args...).Output()
+	t0 := time.Now()
+	out, err := exec.CommandContext(cctx, name, args...).Output()
+	if rl := rawFrom(ctx); rl != nil {
+		rc := RawCmd{Cmd: strings.Join(append([]string{name}, args...), " "), Out: string(out), MS: ms(time.Since(t0))}
+		if err != nil {
+			rc.Err = shortErr(cctx, err)
+		}
+		rl.add(rc)
+	}
 	return string(out)
+}
+
+// ---------------------------------------------------------------- raw capture
+
+// RawCmd is one external command's whole output, kept for history and -vvv.
+type RawCmd struct {
+	Cmd string  `json:"cmd"`
+	Out string  `json:"out"`
+	Err string  `json:"err,omitempty"`
+	MS  float64 `json:"ms"`
+}
+
+type rawLog struct {
+	mu   sync.Mutex
+	cmds []RawCmd
+}
+
+func (l *rawLog) add(c RawCmd) { l.mu.Lock(); l.cmds = append(l.cmds, c); l.mu.Unlock() }
+
+// All returns captured commands sorted by command line (stable for diffs).
+func (l *rawLog) All() []RawCmd {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := append([]RawCmd(nil), l.cmds...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Cmd < out[j].Cmd })
+	return out
+}
+
+type rawKey struct{}
+
+func withRaw(ctx context.Context, l *rawLog) context.Context {
+	return context.WithValue(ctx, rawKey{}, l)
+}
+func rawFrom(ctx context.Context) *rawLog {
+	l, _ := ctx.Value(rawKey{}).(*rawLog)
+	return l
 }
 
 func lastLine(s, def string) string {

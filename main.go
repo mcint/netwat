@@ -43,19 +43,31 @@ type Result struct {
 	Status  Status  `json:"status"`
 	MS      float64 `json:"ms,omitempty"`
 	Detail  string  `json:"detail,omitempty"`
+	Cmd     string  `json:"cmd,omitempty"` // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
 }
 
 type Opts struct {
 	Timeout  time.Duration
 	JSON     bool
-	Verbose  bool
+	V        int  // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
+	Verbose  bool // V >= 1
 	No6      bool
 	TCP      bool
 	Log      bool
 	Color    bool
+	Hints    bool
+	Explain  bool
 	Names    []string
 	Servers  []string
-	Sections map[string]bool
+	Phases   []string        // selected, canonical order
+	Sections map[string]bool // selected: printed and judged
+	Run      map[string]bool // selected + implicit deps: gathered
+	Profile  string
+	Order    string // phase | arrival
+	Focus    map[string]bool
+	Iface    []string
+	Settings *Settings
+	Raw      *rawLog
 }
 
 type listFlag []string
@@ -78,8 +90,11 @@ func cli(args []string) int {
 			cmd, args = args[0], args[1:]
 		}
 	}
+	if _, ok, _ := parsePhases(cmd); ok {
+		return runCheck("phases", append([]string{cmd}, args...))
+	}
 	switch cmd {
-	case "check", "reach", "dns", "info":
+	case "check":
 		return runCheck(cmd, args)
 	case "history":
 		return runHistory(args)
@@ -94,52 +109,91 @@ func cli(args []string) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `netcheck — never-wait network triage
+	fmt.Fprint(w, `netcheck — never-wait network triage   (contract: docs/specs/cli.md)
 
-usage: netcheck [command] [flags] [name...]
+usage: netcheck [PHASES | command] [flags] [name...] [-- name...]
+
+phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
+  dns            one phase            reach,dns     a list
+  ..pub          up to and including  net..         from, onward
+  dns..net       a range              info          alias for net
 
 commands
-  check      (default) reach + dns + local net info, then a verdict
-  reach      internet + gateway reachability (tcp:443, icmp, captive portal)
-  dns        system resolver vs public / DHCP-LAN / tailnet / stub servers
-  info       own IPs and ranges, gateway (+MAC), DHCP offer, resolver config
+  (none)     every phase, profile quick
+  check      every phase (or check PHASES), profile all — the long run
   history    summarize logged runs (-n N, -by-net)
   version
   <other>    runs netcheck-<other> from ~/.config/netcheck/libexec or PATH
 
 flags
-  -t, -timeout D   per-probe timeout (default 2s); nothing waits longer
-  -name N          name(s) to resolve, repeatable or comma list (default example.com)
-  -server IP       extra DNS server(s) to query directly
-  -tcp             also query public servers over TCP/53
-  -4               skip IPv6 probes
-  -v               verbose: link-local addrs, scoped/mdns resolvers, all DHCP options
-  -json            stream JSON lines (results, then a summary record)
-  -log             append the run to the history log (or NETCHECK_LOG=1)
-  -no-color
+  -t, -timeout D       per-probe cap (default 2s); nothing waits longer
+  -v / -vv / -vvv      more rows / stages + setting sources / raw output inline
+  -p, -profile NAME    quick | all | a profile from config.json;  -a, -all = -profile=all
+  -order phase|arrival -S = arrival (print rows as probes return)
+  -focus PHASES        highlight phases
+  -i, -iface LIST      interfaces to show (globs ok)
+  -name N, -server IP  names to resolve / extra DNS servers;  -tcp  also TCP/53
+  -4                   skip IPv6
+  -json                JSON lines, then a summary record
+  -explain             print each row's deeper command on its own line
+  -[no-]log -[no-]hints -[no-]color
+                       each also settable in ~/.config/netcheck/config.json and NETCHECK_<KEY>
+                       precedence: built-in < config < env < flag
 
 exit: 0 ok · 1 warnings · 2 broken · 3 usage
 `)
 }
 
 func runCheck(cmd string, args []string) int {
+	set, err := loadSettings(configPath(), os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "netcheck: config:", err)
+		return 3
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { usage(os.Stderr) }
-	o := &Opts{}
+	o := &Opts{Settings: set}
+	var v countFlag
+	fs.Var(&v, "v", "")
+	fs.Var(&v, "verbose", "")
 	fs.DurationVar(&o.Timeout, "t", 2*time.Second, "")
 	fs.DurationVar(&o.Timeout, "timeout", 2*time.Second, "")
 	fs.BoolVar(&o.JSON, "json", false, "")
-	fs.BoolVar(&o.Verbose, "v", false, "")
 	fs.BoolVar(&o.No6, "4", false, "")
 	fs.BoolVar(&o.TCP, "tcp", false, "")
-	fs.BoolVar(&o.Log, "log", os.Getenv("NETCHECK_LOG") != "", "")
-	noColor := fs.Bool("no-color", false, "")
+	fs.BoolVar(&o.Explain, "explain", false, "")
 	var names, servers listFlag
 	fs.Var(&names, "name", "")
 	fs.Var(&servers, "server", "")
+	// layered settings: --key / --no-key for switches, --key=VAL for strings
+	for _, k := range []string{"log", "hints", "color"} {
+		fs.Bool(k, false, "")
+		fs.Bool("no-"+k, false, "")
+	}
+	for _, k := range []string{"profile", "order", "focus", "iface"} {
+		fs.String(k, "", "")
+	}
+	fs.String("p", "", "")    // --profile
+	fs.String("i", "", "")    // --iface
+	fs.Bool("a", false, "")   // --all  = --profile=all
+	fs.Bool("all", false, "") //
+	fs.Bool("S", false, "")   // --order=arrival
+	phasesFlag := fs.String("phases", "", "")
 
-	// allow flags and positional names in any order
+	// "--" ends flags and phase tokens: everything after it is a name
+	var tail []string
+	for i, a := range args {
+		if a == "--" {
+			args, tail = args[:i], args[i+1:]
+			break
+		}
+	}
+	args = expandV(args)
+	phaseTok := ""
+	if cmd == "phases" && len(args) > 0 {
+		phaseTok, args = args[0], args[1:]
+	}
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
@@ -151,22 +205,89 @@ func runCheck(cmd string, args []string) int {
 		if len(rest) == 0 {
 			break
 		}
+		if phaseTok == "" && cmd == "check" && len(names) == 0 {
+			if _, ok, _ := parsePhases(rest[0]); ok {
+				phaseTok, args = rest[0], rest[1:]
+				continue
+			}
+		}
 		names = append(names, rest[0])
 		args = rest[1:]
 	}
+	names = append(names, tail...)
+	if *phasesFlag != "" {
+		phaseTok = *phasesFlag
+	}
+
+	if cmd == "check" {
+		set.SetFlag("profile", "all") // explicit check = the long run
+	}
+	fs.Visit(func(f *flag.Flag) {
+		switch k := f.Name; k {
+		case "log", "hints", "color":
+			set.SetFlag(k, "on")
+		case "no-log", "no-hints", "no-color":
+			set.SetFlag(strings.TrimPrefix(k, "no-"), "off")
+		case "profile", "order", "focus", "iface":
+			set.SetFlag(k, f.Value.String())
+		case "p":
+			set.SetFlag("profile", f.Value.String())
+		case "i":
+			set.SetFlag("iface", f.Value.String())
+		case "a", "all":
+			set.SetFlag("profile", "all")
+		case "S":
+			set.SetFlag("order", "arrival")
+		}
+	})
+
+	o.Phases = phaseOrder
+	if phaseTok != "" {
+		sel, ok, err := parsePhases(phaseTok)
+		if !ok || err != nil {
+			if err == nil {
+				err = fmt.Errorf("not a phase list: %q (phases: %s)", phaseTok, strings.Join(phaseOrder, ","))
+			}
+			fmt.Fprintln(os.Stderr, "netcheck:", err)
+			return 3
+		}
+		o.Phases = sel
+	}
+	o.Sections = map[string]bool{}
+	for _, p := range o.Phases {
+		o.Sections[p] = true
+	}
+	o.Run = withDeps(o.Phases)
+
 	if len(names) == 0 {
 		names = listFlag{"example.com"}
 	}
 	o.Names, o.Servers = names, servers
-	o.Color = !*noColor && os.Getenv("NO_COLOR") == "" && !o.JSON && isTTY(os.Stdout)
-	switch cmd {
-	case "check":
-		o.Sections = map[string]bool{"net": true, "reach": true, "dns": true}
-	case "info":
-		o.Sections = map[string]bool{"net": true}
-	default:
-		o.Sections = map[string]bool{cmd: true}
+	o.V = int(v)
+	o.Verbose = o.V >= 1
+	o.Profile, _ = set.Str("profile")
+	o.Order, _ = set.Str("order")
+	o.Log, _ = set.Bool("log")
+	o.Hints, _ = set.Bool("hints")
+	o.Focus = map[string]bool{}
+	if f, _ := set.Str("focus"); f != "" {
+		if sel, ok, _ := parsePhases(f); ok {
+			for _, p := range sel {
+				o.Focus[p] = true
+			}
+		}
 	}
+	if f, _ := set.Str("iface"); f != "" {
+		o.Iface = strings.Split(f, ",")
+	}
+	colorSet, _ := set.Str("color")
+	switch c, ok := parseBool(colorSet); {
+	case ok:
+		o.Color = c && !o.JSON
+	default: // auto
+		o.Color = os.Getenv("NO_COLOR") == "" && !o.JSON && isTTY(os.Stdout)
+	}
+	o.Raw = &rawLog{}
 	return check(o)
 }
 
@@ -189,6 +310,7 @@ func check(o *Opts) int {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 2*o.Timeout+2*time.Second)
 	defer cancel()
+	ctx = withRaw(ctx, o.Raw)
 
 	start := time.Now()
 	r := &Runner{o: o, out: make(chan Result, 64)}
@@ -214,10 +336,10 @@ func check(o *Opts) int {
 		r.emitNet(ni)
 		r.dependent(ctx, ni)
 	})
-	if o.Sections["reach"] {
+	if o.Run["reach"] {
 		r.reach(ctx)
 	}
-	if o.Sections["dns"] {
+	if o.Run["dns"] {
 		r.dnsBase(ctx)
 	}
 	r.wg.Wait()
@@ -256,8 +378,21 @@ func (p *printer) header() {
 	if p.o.JSON {
 		return
 	}
-	fmt.Fprintf(p.w, "%s %s · %s/%s · %s\n", p.c("1", "netcheck"), version,
-		runtime.GOOS, runtime.GOARCH, time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(p.w, "%s %s · %s/%s · %s · %s\n", p.c("1", "netcheck"), version,
+		runtime.GOOS, runtime.GOARCH, time.Now().Format("2006-01-02 15:04:05"), p.o.Profile)
+	if p.o.V >= 2 {
+		var implicit []string
+		for _, ph := range phaseOrder {
+			if p.o.Run[ph] && !p.o.Sections[ph] {
+				implicit = append(implicit, ph)
+			}
+		}
+		line := "phases " + strings.Join(p.o.Phases, ",")
+		if len(implicit) > 0 {
+			line += " (+" + strings.Join(implicit, ",") + " implicit)"
+		}
+		fmt.Fprintln(p.w, p.c("2", line+" · "+strings.Join(p.o.Settings.Sources(), " ")))
+	}
 }
 
 func (p *printer) mark(s Status) string {
