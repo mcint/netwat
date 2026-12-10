@@ -30,6 +30,9 @@ func (r *Runner) wifi(ctx context.Context) {
 	})
 }
 
+// wifiSlowSource: whether to spend ~4s on system_profiler (channel, signal, rate).
+func wifiSlowSource(o *Opts) bool { return o.Profile == "all" || o.V >= 1 }
+
 func (r *Runner) wifiDarwin(ctx context.Context) []Result {
 	// system_profiler is the slow one: start it first, give it twice the probe cap
 	// (it still ends inside the run's 2×cap+2s deadline).
@@ -39,10 +42,17 @@ func (r *Runner) wifiDarwin(ctx context.Context) []Result {
 		timedOut bool
 	}
 	spc := make(chan spRes, 1)
-	go func() {
-		out, to := shCap(ctx, spCap, "system_profiler", "SPAirPortDataType", "-json")
-		spc <- spRes{out, to}
-	}()
+	// ~3.7s: only in the long run (profile all) or when asked for detail (-v);
+	// quick stays instant and hints at system_profiler instead.
+	slow := wifiSlowSource(r.o)
+	if slow {
+		go func() {
+			out, to := shCap(ctx, spCap, "system_profiler", "SPAirPortDataType", "-json")
+			spc <- spRes{out, to}
+		}()
+	} else {
+		spc <- spRes{}
+	}
 
 	var gs wifiInfo
 	iface := ""
@@ -74,7 +84,7 @@ func (r *Runner) wifiDarwin(ctx context.Context) []Result {
 		return []Result{x}
 	}
 	cmd := "ipconfig getsummary " + iface
-	if spOK && spw.Channel != "" {
+	if !slow || (spOK && spw.Channel != "") {
 		cmd = "system_profiler SPAirPortDataType"
 	}
 	rs := wifiRows(mergeWifi(gs, spw), r.o.V, cmd)

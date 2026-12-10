@@ -1,50 +1,47 @@
 # netcheck
 
-Never-wait network triage for macOS (primary) and Linux/WSL2. Stdlib-only Go, no dependencies.
+Never-wait network triage for macOS (primary) and Linux/WSL2. Go, with a stdlib-only default build.
 
-Every probe runs at once with a per-probe cap (`-t`, default 2s). Rows stream as they finish, then a verdict names the most likely layer and the next step. Ctrl-C prints a verdict from whatever has finished.
+Every probe runs at once under a per-probe cap (`-t`, default 2s). Rows print in phase order: `reach, dns, pub, net, wifi, arp`. A verdict then names the likely layer and the next step, and each row carries a grey `# command` to dig deeper. The default run takes about 0.1s. Contract: [`docs/specs/cli.md`](docs/specs/cli.md).
 
 ## Build
 
 ```sh
-go build -o ~/bin/netcheck .        # or: go install .
-go test ./...                       # parser tests (macOS scutil/ipconfig samples)
+go test ./... && go build -o ~/bin/netcheck .
+go build -tags modernc -o ~/bin/netcheck .                      # in-process SQLite instead of the sqlite3 CLI
+go build -ldflags "-X main.devN=$(git rev-list --count HEAD)" .  # version 0.5.5.devN+rev
 ```
 
-## What it checks
-
-1. **reach**: TCP:443 and ICMP to Quad9, Cloudflare and Google over v4 and v6, a gateway ping, and Apple's captive-portal probe (bypasses any HTTP proxy).
-2. **dns**: the OS resolver path (getaddrinfo / libSystem on macOS) against direct queries to public servers, each DHCP-offered server, Tailscale's 100.100.100.100 when a tailnet address is present, and any loopback stub in resolv.conf. A `.invalid` canary catches NXDOMAIN hijacking.
-3. **net (info)**: interfaces with CIDR, default routes, gateway MAC, the DHCP offer, and the resolver config.
-   - **macOS**: `route get`, `arp`, `ipconfig getpacket`, `scutil --dns`, `/etc/resolver/*`.
-   - **Linux**: `ip route`/`ip neigh` (falls back to `/proc/net/route`), networkd leases, `nmcli`, dhclient leases, `resolvectl`, the resolv.conf symlink, and WSL detection.
-
-## Usage
+## Use
 
 ```sh
-netcheck                      # everything
-netcheck dns github.com -tcp  # names are positional; flags go anywhere
-netcheck info -v              # scoped/mdns resolvers, all DHCP options
-netcheck -json | jq .         # JSON lines, then a {"type":"summary"} record
-NETCHECK_LOG=1 netcheck       # append the run to ~/.local/state/netcheck/runs.jsonl
-netcheck history -by-net      # per-network (gateway MAC) breakage rate and median DNS ms
+netcheck                    # quick profile, every phase
+netcheck check              # long run (profile all: more targets, every pub method, full wifi via system_profiler)
+netcheck dns github.com     # one phase; names are positional
+netcheck reach,dns  ..pub  net..  dns..net   # a list, up to, from, a range (dependent phases run silently)
+netcheck -S                 # print rows as probes return instead of in phase order
+netcheck --focus=dns -v     # highlight a phase; -v more rows, -vv stages + setting sources, -vvv raw output
+netcheck --explain          # each row's deeper command on its own line
+netcheck -json | jq .
+netcheck history [-n N] [-by-net]
+netcheck history diff       # what changed between the last two runs, rows and raw command output
 ```
 
-Exit codes: 0 ok, 1 warnings, 2 broken, 3 usage.
+**Settings** resolve as built-in < `~/.config/netcheck/config.json` < `NETCHECK_<KEY>` < flag, and every layer can switch a setting either way (`"log": false`, `NETCHECK_LOG=1`, `--no-log`). Logging is on by default and goes to `~/.local/state/netcheck/history.db` (`$NETCHECK_DB` overrides it). Named profiles go in `config.json` under `profiles` (schema in the spec). Exit codes: 0 ok, 1 warn, 2 broken, 3 usage.
 
 ## Extending
 
-`netcheck foo` runs `netcheck-foo`. It looks first in `~/.config/netcheck/libexec/`, where group- or world-writable files are ignored, and then on `PATH`. The plugin gets `NETCHECK_VERSION` and `NETCHECK_LOG_FILE` in its environment. Candidates: `mtr`, `speed` (macOS `networkQuality`), `mdns`, `dns-grid`.
+`netcheck foo` runs `netcheck-foo`. It looks first in `~/.config/netcheck/libexec/`, ignoring files that are group- or world-writable, then on `PATH`. The plugin gets `NETCHECK_VERSION`, `NETCHECK_DB` and `NETCHECK_LOG_FILE` in its environment.
 
 ## Layout
 
 | file | role |
 |---|---|
-| `main.go` | CLI, streaming printer, verdict rules, log, plugin dispatch |
-| `probes.go` | reach and DNS probes, NetInfo, history |
-| `parse.go` | macOS output parsers, platform-neutral so they're testable anywhere |
-| `net_darwin.go` / `net_linux.go` / `net_other.go` | per-platform gathering and ping argv |
-
-## Toward the resolver daemon
-
-The history log records the gateway MAC as `netid`, so it already builds up per-network quality data. That data can later drive profile selection (home / cafe / Noisebridge / tailnet) in a resolver daemon.
+| `main.go` | CLI, runner (per-phase accounting), verdict, plugin dispatch |
+| `phase.go` / `config.go` / `profile.go` | phase tokens and deps, layered settings, profiles |
+| `print.go` / `order.go` | printer, hints, terminal escaping / phase-order reorder buffer |
+| `probes.go` / `hint.go` | reach, dns, net probes / deeper-command hints |
+| `pub.go` / `dnswire.go` | public IP via DNS / minimal DNS wire codec |
+| `wifi.go` / `arp.go` / `oui.go` | the wifi, arp and gateway-identity phases |
+| `history.go` / `store*.go` / `linediff.go` | SQLite history (sqlite3 CLI or modernc), `history diff` |
+| `parse*.go`, `testdata/` | platform parsers, scrubbed real fixtures |

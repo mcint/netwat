@@ -122,6 +122,13 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Row order within a phase:** by kind, then class (internet before gateway; system, public, lan, tailnet, stub, os, custom), then family (4 before 6), then name.
 - **`json`** (`--json`): one JSONL `result` record per row (hints go in a `cmd` field), then a `summary` record.
 - **Footer:** chips, notes, the history location, and the exit code: 0 ok, 1 warn, 2 broken, 3 usage.
+- **Chips:**
+  - `v4 v6 gw portal`: reach
+  - `dns-sys dns-pub dns-lan dns-ts nx`: dns
+  - `pub-v4 pub-v6`: best of each family
+  - `pub-agree`: worst; a Warn means the methods disagree
+  - `wifi`: worst
+  - `gw-id`: worst over the arp gateway rows
 
 ### Record
 
@@ -160,7 +167,10 @@ Contrast (Selection): the methods are DNS-based, a single UDP query each with no
 - `whoami.cloudflare` TXT CH (chaos class) @1.1.1.1
 - `myip.opendns.com` A/AAAA @resolver1.opendns.com
 
-`all` adds an HTTPS echo service as a cross-check. A disagreement between methods is a warning, since it suggests a proxy or a split path.
+`quick` uses only Cloudflare, per family. `all` uses every method (Google over v4 only) plus an HTTPS cross-check (`api.ipify.org`, and `api6.ipify.org` for v6, with no proxy).
+- **Disagreement:** a disagreement between methods in the same family is a Warn, since it suggests a proxy or a split path. A family's rows are held until all of its methods finish (bounded by `-t`), so the disagreement can be marked.
+- **No route:** a family with no route collapses to a single Skip row.
+- **Wire code:** queries use netcheck's own minimal DNS wire code (CHAOS TXT, A/AAAA, PTR).
 
 ### `arp`: gateway identity
 
@@ -169,7 +179,9 @@ Contrast (Selection): the gateway's **self-advertised name** comes from the firs
 - mDNS reverse lookup (`dns-sd -q <rev>.in-addr.arpa PTR`)
 - DHCP option 12/15 from the offer
 
-The OUI (Organizationally Unique Identifier) vendor is added when it's known offline.
+The PTR lookup uses netcheck's own wire code: some routers answer without the RD/RA flags, and Go's resolver drops those answers. It asks the DHCP DNS server first, then the gateway. `dns-sd` runs at the same time and stops at its first PTR line.
+
+The OUI (Organizationally Unique Identifier) vendor comes from an on-disk database, the first found of `~/.config/netcheck/oui.txt`, Wireshark `manuf`, or nmap `nmap-mac-prefixes`. No table is embedded. The default view also shows a v6 gateway row when there is a v6 default route. Under `-v`, the neighbour list leaves out permanent, broadcast and multicast entries.
 
 ### `wifi`
 
@@ -179,6 +191,10 @@ Contrast (Selection): the sources are, in order:
 - `wdutil info`, only with `--sudo`, never prompting by default
 
 SSID and BSSID may come back redacted unless the terminal has Location Services permission. The row then says `redacted (needs Location)`.
+
+Contrast (Selection): `system_profiler` takes about 3.7s, so it runs only under profile `all` (and so `check`) or with `-v`, capped at 2×`-t`. `quick` reads only `getsummary` (instant: link and security) and hints at `system_profiler`. This keeps the default run near 0.1s. On macOS 15.8.3, `system_profiler` returns channel, PHY, signal and noise, rate, MCS and country without permission, but never a BSSID.
+
+Contrast (Output): one compact row in the default view. `-v` gives one row per field. A signal at or below -75 dBm, or no association, is a Warn.
 
 ### `history [-n N] [--by-net]` · `history diff [A] [B]`
 
@@ -199,7 +215,7 @@ Contrast: an external plugin, because there is no stock macOS CLI for CoreLocati
 | config layers with on/off at each (`config.json`, env, flag) | done (0.5.1) |
 | `-v` / `-vv` / `-vvv` | done (0.5.3) |
 | hints, `--explain`, `--focus` highlight | done (0.5.3) |
-| `pub`, `wifi`, `arp` (gateway identity, full table) | spec |
+| `pub`, `wifi`, `arp` (gateway identity, full table) | done (0.5.5) |
 | SQLite history, raw capture, `history diff`, JSONL import | done (0.5.4) |
 | interface filter `-i` | done (0.5.2) |
 | IP range tinting, `netcheck-where` | concept |

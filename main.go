@@ -380,6 +380,9 @@ func check(o *Opts) int {
 			ni = gatherNet(ctx, o.Verbose) // ~tens of ms; gates gateway + DHCP-DNS probes
 			r.emitNet(ni)
 			r.dependent(ctx, ni)
+			if o.Run["arp"] {
+				r.arp(ctx, ni) // before the seal below, so arp's probe is counted
+			}
 			for _, ph := range phaseOrder {
 				if needsNet(ph) {
 					r.seal(ph)
@@ -392,6 +395,12 @@ func check(o *Opts) int {
 	}
 	if o.Run["dns"] {
 		r.dnsBase(ctx)
+	}
+	if o.Run["pub"] {
+		r.pub(ctx)
+	}
+	if o.Run["wifi"] {
+		r.wifi(ctx)
 	}
 	for _, ph := range phaseOrder {
 		if !needsNet(ph) || !o.Run["net"] {
@@ -458,7 +467,8 @@ const (
 	bad
 )
 
-var factOrder = []string{"v4", "v6", "gw", "portal", "dns-sys", "dns-pub", "dns-lan", "dns-ts", "nx"}
+var factOrder = []string{"v4", "v6", "gw", "portal", "dns-sys", "dns-pub", "dns-lan", "dns-ts", "nx",
+	"pub-v4", "pub-v6", "pub-agree", "wifi", "gw-id"}
 
 type Verdict struct {
 	exit  int
@@ -506,6 +516,12 @@ func verdict(rs []Result, o *Opts) Verdict {
 		"dns-lan": agg(rs, false, is("dns", "lookup", "lan", "")),
 		"dns-ts":  agg(rs, false, is("dns", "lookup", "tailnet", "")),
 		"nx":      agg(rs, false, is("dns", "canary", "", "")),
+		// pub: best per family (any method answering counts); agree: worst (a Warn = methods disagree)
+		"pub-v4":    agg(rs, true, func(x Result) bool { return x.Section == "pub" && x.Fam == "4" && x.Status != Warn }),
+		"pub-v6":    agg(rs, true, func(x Result) bool { return x.Section == "pub" && x.Fam == "6" && x.Status != Warn }),
+		"pub-agree": agg(rs, false, func(x Result) bool { return x.Section == "pub" && x.Status == Warn }),
+		"wifi":      agg(rs, false, is("wifi", "", "", "")),
+		"gw-id":     agg(rs, false, is("arp", "gateway", "", "")),
 	}
 	v := Verdict{facts: f}
 	add := func(code int, s string) {
@@ -548,6 +564,20 @@ func verdict(rs []Result, o *Opts) Verdict {
 		if f["nx"] == meh {
 			add(1, "a resolver answers for .invalid — NXDOMAIN hijacking")
 		}
+	}
+	if o.Sections["pub"] {
+		if f["pub-agree"] == meh {
+			add(1, "public-IP methods disagree — a proxy or split path (netcheck pub -v)")
+		}
+		if inet && f["pub-v4"] == bad {
+			add(1, "internet reachable but public IP lookup failed — DNS to whoami servers blocked or intercepted?")
+		}
+	}
+	if o.Sections["wifi"] && f["wifi"] == meh {
+		add(1, "Wi-Fi weak signal or not associated (netcheck wifi -v)")
+	}
+	if o.Sections["arp"] && f["gw-id"] == meh {
+		add(1, "no gateway MAC on the default interface — ARP not resolving the gateway")
 	}
 	if o.Sections["reach"] && inet && f["v6"] == bad && !o.No6 {
 		v.notes = append(v.notes, "no IPv6 (fine if this network is v4-only)")
