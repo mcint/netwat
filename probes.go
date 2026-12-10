@@ -27,15 +27,123 @@ const slowDNS = 300.0 // ms
 
 // ---------------------------------------------------------------- reach
 
-func (r *Runner) reach(ctx context.Context) {
-	for _, t := range r.o.profile().Reach { // -4 already applied
-		t := t
-		r.spawnIn("reach", func() { r.tcp(ctx, "internet", t) })
-		r.spawnIn("reach", func() { r.ping(ctx, "internet", t) })
+// probeSpec is one probe to spawn: the attributes a filter sees, plus what
+// the runner needs to run it. The *Plan functions are pure: they decide what
+// is spawned (profile, pulled providers, IP overrides, then Opts.want).
+type probeSpec struct {
+	probeAttrs
+	phase   string
+	t       target    // reach: the tcp/icmp destination (ip may carry a %zone)
+	ep      captiveEP // reach: captive
+	label   string    // dns: row label
+	server  string    // dns: "" = the OS path
+	network string    // dns: udp | tcp
+	qname   string    // dns
+}
+
+func famOf(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	switch {
+	case err != nil:
+		return ""
+	case a.Unmap().Is4():
+		return "4"
 	}
-	for _, name := range r.o.profile().Captive {
-		ep := captiveEndpoints[name]
-		r.spawnIn("reach", func() { r.captiveProbe(ctx, ep) })
+	return "6"
+}
+
+// providerOf: a target's label, unless the label is only the IP itself.
+func providerOf(t target) string {
+	if t.label == t.ip {
+		return ""
+	}
+	return t.label
+}
+
+// candidates: base, then the known public targets of the pulled providers
+// for each family the base has none of that provider's (so :quad9 under
+// quick keeps quick's single Quad9 address), then the IP overrides (labelled by provider when well known); deduped by IP.
+// An explicit address runs even under -4.
+func candidates(base []target, pulled dimSet, overrides []string, no6 bool) []target {
+	seen := map[string]bool{}
+	var out []target
+	add := func(t target) {
+		if !seen[t.ip] {
+			seen[t.ip] = true
+			out = append(out, t)
+		}
+	}
+	has := map[string]bool{} // provider+family already in the base
+	for _, t := range base {
+		add(t)
+		has[t.label+t.fam] = true
+	}
+	for _, t := range allPublic { // the profile's own choice wins: pull only what it lacks
+		if pulled[t.label] && !has[t.label+t.fam] && (t.fam == "4" || !no6) {
+			add(t)
+		}
+	}
+	for _, ip := range overrides {
+		label := knownLabel[ip]
+		if label == "" {
+			label = ip
+		}
+		add(target{label, ip, famOf(ip)})
+	}
+	return out
+}
+
+func reachPlan(o *Opts) []probeSpec {
+	var all []probeSpec
+	for _, t := range candidates(o.profile().Reach, o.pulled("reach"), o.overrides("reach"), o.No6) { // -4 already applied
+		for _, k := range []string{"tcp", "icmp"} {
+			all = append(all, probeSpec{probeAttrs: probeAttrs{provider: providerOf(t), fam: t.fam, class: "internet", kind: k, target: t.ip},
+				phase: "reach", t: t})
+		}
+	}
+	caps := append([]string(nil), o.profile().Captive...)
+	pulled := o.pulled("reach")
+	for _, n := range strings.Split(captiveNames(), ", ") {
+		if pulled[n] && !contains(caps, n) {
+			caps = append(caps, n)
+		}
+	}
+	for _, n := range caps {
+		all = append(all, probeSpec{probeAttrs: probeAttrs{provider: n, kind: "captive"}, phase: "reach", ep: captiveEndpoints[n]})
+	}
+	return wanted(o, all)
+}
+
+func wanted(o *Opts, all []probeSpec) []probeSpec {
+	var out []probeSpec
+	for _, s := range all {
+		if o.want(s.phase, s.probeAttrs) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runner) reach(ctx context.Context) {
+	for _, s := range reachPlan(r.o) {
+		s := s
+		switch s.kind {
+		case "tcp":
+			r.spawnIn("reach", func() { r.tcp(ctx, s.class, s.t) })
+		case "icmp":
+			r.spawnIn("reach", func() { r.ping(ctx, s.class, s.t) })
+		case "captive":
+			r.spawnIn("reach", func() { r.captiveProbe(ctx, s.ep) })
+		}
 	}
 }
 
@@ -46,7 +154,7 @@ func (r *Runner) tcp(ctx context.Context, class string, t target) {
 	t0 := time.Now()
 	c, err := (&net.Dialer{}).DialContext(cctx, "tcp", addr)
 	x := Result{Section: "reach", Kind: "tcp", Class: class, Fam: t.fam,
-		Name: "tcp" + v6s(t.fam) + " " + t.label, Target: addr, MS: ms(time.Since(t0))}
+		Name: "tcp" + v6s(t.fam) + " " + t.label, Target: addr, MS: ms(time.Since(t0)), Provider: providerOf(t)}
 	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if err != nil {
 		x.Status, x.Detail, x.MS = Fail, addr+"  "+shortErr(cctx, err), 0
@@ -70,6 +178,9 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 	argv := pingArgv(t.ip, t.fam == "6", secs)
 	x := Result{Section: "reach", Kind: "icmp", Class: class, Fam: t.fam,
 		Name: "icmp" + v6s(t.fam) + " " + t.label, Target: t.ip}
+	if class != "gateway" {
+		x.Provider = providerOf(t)
+	}
 	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		x.Status, x.Detail = Skip, "no "+argv[0]
@@ -96,69 +207,126 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 
 // ---------------------------------------------------------------- dns
 
-func (r *Runner) dnsBase(ctx context.Context) {
-	for _, n := range r.o.Names {
-		n := n
-		r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", n, false) })
+// dnsPublic: the resolvers queried as public: the profile's, plus the pulled
+// providers' known resolvers.
+func dnsPublic(o *Opts) []target {
+	return candidates(o.profile().DNS, o.pulled("dns"), nil, o.No6)
+}
+
+func dnsSpec(class, label, server, network, qname string, canary bool) probeSpec {
+	kind := "lookup"
+	if canary {
+		kind = "canary"
 	}
-	r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", canaryName, true) })
-	for _, t := range r.o.profile().DNS {
-		t := t
-		r.spawnIn("dns", func() { r.lookup(ctx, "public", t.label, t.ip, "udp", r.o.Names[0], false) })
-		if r.o.TCP && t.fam == "4" {
-			r.spawnIn("dns", func() { r.lookup(ctx, "public", t.label, t.ip, "tcp", r.o.Names[0], false) })
+	prov := knownLabel[server]
+	if class == "public" {
+		prov = label
+	}
+	return probeSpec{probeAttrs: probeAttrs{provider: prov, fam: famOf(server), class: class, kind: kind, target: server},
+		phase: "dns", label: label, server: server, network: network, qname: qname}
+}
+
+func dnsBasePlan(o *Opts) []probeSpec {
+	var all []probeSpec
+	for _, n := range o.Names {
+		all = append(all, dnsSpec("system", "system", "", "", n, false))
+	}
+	all = append(all, dnsSpec("system", "system", "", "", canaryName, true))
+	for _, t := range dnsPublic(o) {
+		s := dnsSpec("public", t.label, t.ip, "udp", o.Names[0], false)
+		s.provider = providerOf(t)
+		all = append(all, s)
+		if o.TCP && t.fam == "4" {
+			s.network = "tcp"
+			all = append(all, s)
 		}
 	}
-	for _, s := range r.o.Servers {
+	for _, s := range o.Servers {
+		all = append(all, dnsSpec("custom", "custom", s, "udp", o.Names[0], false))
+	}
+	return wanted(o, all)
+}
+
+func (r *Runner) dnsBase(ctx context.Context) {
+	for _, s := range dnsBasePlan(r.o) {
 		s := s
-		r.spawnIn("dns", func() { r.lookup(ctx, "custom", "custom", s, "udp", r.o.Names[0], false) })
+		r.spawnIn("dns", func() { r.lookup(ctx, s) })
 	}
 }
 
-// dependent probes need NetInfo: gateway ping, DHCP-offered / tailnet / stub DNS.
-func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
-	if r.o.Run["reach"] {
+// dependentPlan: probes that need NetInfo: gateway pings; DHCP-offered,
+// tailnet, stub and OS resolvers; and dns IP overrides, which keep the class
+// of a resolver they match (else public when well known, else custom).
+func dependentPlan(o *Opts, ni *NetInfo) []probeSpec {
+	var all []probeSpec
+	if o.Run["reach"] {
 		if ni.GW4 != "" {
-			r.spawnIn("reach", func() { r.ping(ctx, "gateway", target{"gateway", ni.GW4, "4"}) })
+			all = append(all, probeSpec{probeAttrs: probeAttrs{fam: "4", class: "gateway", kind: "icmp", target: ni.GW4},
+				phase: "reach", t: target{"gateway", ni.GW4, "4"}})
 		}
-		if ni.GW6 != "" && !r.o.No6 {
+		if ni.GW6 != "" && !o.No6 {
 			gw := ni.GW6
 			if strings.HasPrefix(gw, "fe80") && !strings.Contains(gw, "%") && ni.GW6If != "" {
 				gw += "%" + ni.GW6If
 			}
-			r.spawnIn("reach", func() { r.ping(ctx, "gateway", target{"gateway", gw, "6"}) })
+			ip, _, _ := strings.Cut(gw, "%")
+			all = append(all, probeSpec{probeAttrs: probeAttrs{fam: "6", class: "gateway", kind: "icmp", target: ip},
+				phase: "reach", t: target{"gateway", gw, "6"}})
 		}
 	}
-	if !r.o.Run["dns"] {
-		return
-	}
-	seen := map[string]bool{}
-	for _, t := range r.o.profile().DNS { // already queried as public
-		seen[t.ip] = true
-	}
-	for _, s := range r.o.Servers {
-		seen[s] = true
-	}
-	add := func(class, ip string) {
-		if ip == "" || seen[ip] {
-			return
+	if o.Run["dns"] {
+		seen := map[string]bool{}
+		for _, t := range dnsPublic(o) { // already queried as public
+			seen[t.ip] = true
 		}
-		seen[ip] = true
-		r.spawnIn("dns", func() { r.lookup(ctx, class, class, ip, "udp", r.o.Names[0], false) })
-		if class == "lan" {
-			r.spawnIn("dns", func() { r.lookup(ctx, class, class, ip, "udp", canaryName, true) })
+		for _, s := range o.Servers {
+			seen[s] = true
+		}
+		add := func(class, label, ip string) {
+			if ip == "" || seen[ip] {
+				return
+			}
+			seen[ip] = true
+			all = append(all, dnsSpec(class, label, ip, "udp", o.Names[0], false))
+			if class == "lan" {
+				all = append(all, dnsSpec(class, label, ip, "udp", canaryName, true))
+			}
+		}
+		if ni.DHCP != nil {
+			for _, s := range ni.DHCP.DNS {
+				add("lan", "lan", s)
+			}
+		}
+		if ni.Tailnet {
+			add("tailnet", "tailnet", "100.100.100.100")
+		}
+		for _, s := range ni.ResolvConf {
+			add(resolverClass(s), resolverClass(s), s)
+		}
+		for _, ip := range o.overrides("dns") {
+			switch c := resolverClass(ip); {
+			case c != "os":
+				add(c, c, ip)
+			case knownLabel[ip] != "":
+				add("public", knownLabel[ip], ip)
+			default:
+				add("custom", "custom", ip)
+			}
 		}
 	}
-	if ni.DHCP != nil {
-		for _, s := range ni.DHCP.DNS {
-			add("lan", s)
+	return wanted(o, all)
+}
+
+// dependent spawns the probes that need NetInfo.
+func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
+	for _, s := range dependentPlan(r.o, ni) {
+		s := s
+		switch s.phase {
+		case "reach":
+			r.spawnIn("reach", func() { r.ping(ctx, "gateway", s.t) })
+		case "dns":
+			r.spawnIn("dns", func() { r.lookup(ctx, s) })
 		}
-	}
-	if ni.Tailnet {
-		add("tailnet", "100.100.100.100")
-	}
-	for _, s := range ni.ResolvConf {
-		add(resolverClass(s), s)
 	}
 }
 
@@ -191,7 +359,8 @@ func goResolver(server, network string, to time.Duration) *net.Resolver {
 }
 
 // lookup: server=="" means the OS path (getaddrinfo / libSystem on macOS).
-func (r *Runner) lookup(ctx context.Context, class, label, server, network, name string, canary bool) {
+func (r *Runner) lookup(ctx context.Context, s probeSpec) {
+	class, label, server, network, name, canary := s.class, s.label, s.server, s.network, s.qname, s.kind == "canary"
 	res, q, tgt := net.DefaultResolver, name, "os resolver"
 	if server != "" {
 		res, q, tgt = goResolver(server, network, r.o.Timeout), strings.TrimSuffix(name, ".")+".", server
@@ -199,7 +368,7 @@ func (r *Runner) lookup(ctx context.Context, class, label, server, network, name
 			tgt += "/tcp"
 		}
 	}
-	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Name: label}
+	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Name: label, Provider: s.provider}
 	if server != "" {
 		x.Name = label + " " + tgt
 	}

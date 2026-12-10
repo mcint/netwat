@@ -71,8 +71,51 @@ type pubAns struct {
 	ms  float64
 }
 
+// pubProvider: the filter word for a method (the HTTPS echo is ipify's).
+func pubProvider(m pubMethod) string {
+	if m.https {
+		return "ipify"
+	}
+	return m.name
+}
+
+func pubAttrs(m pubMethod) probeAttrs {
+	a := probeAttrs{provider: pubProvider(m), fam: m.fam}
+	if !m.https {
+		a.target = m.server
+	}
+	return a
+}
+
+// pubPlan: the profile's methods, plus every method of a pulled provider
+// (pub:opendns runs OpenDNS under quick), then Opts.want.
+func pubPlan(o *Opts) []pubMethod {
+	ms := pubMethods(o.Profile, o.No6)
+	if pulled := o.pulled("pub"); len(pulled) > 0 {
+		have := map[string]bool{}
+		for _, m := range ms {
+			have[m.name+m.fam] = true
+		}
+		for _, m := range pubMethods("all", o.No6) {
+			if pulled[pubProvider(m)] && !have[m.name+m.fam] {
+				ms = append(ms, m)
+			}
+		}
+	}
+	var out []pubMethod
+	for _, m := range ms {
+		if o.want("pub", pubAttrs(m)) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func (r *Runner) pub(ctx context.Context) {
-	ms := pubMethods(r.o.Profile, r.o.No6)
+	ms := pubPlan(r.o)
+	if len(ms) == 0 {
+		return
+	}
 	r.spawnIn("pub", func() {
 		as := make([]pubAns, len(ms))
 		var wg sync.WaitGroup
@@ -185,7 +228,7 @@ func judgePub(as []pubAns, v int) []Result {
 		}
 		if allNoRoute {
 			out = append(out, Result{Section: "pub", Kind: "dns", Fam: fam, Name: "v" + fam,
-				Status: Skip, Detail: "no IPv" + fam + " route", Cmd: group[0].m.cmd})
+				Status: Skip, Detail: "no IPv" + fam + " route", Cmd: group[0].m.cmd, Provider: pubProvider(group[0].m)})
 			continue
 		}
 		count := map[string]int{}
@@ -208,7 +251,7 @@ func judgePub(as []pubAns, v int) []Result {
 		}
 		for _, a := range group {
 			x := Result{Section: "pub", Kind: "dns", Class: a.m.name, Fam: fam,
-				Name: "v" + fam + " " + a.m.name, Target: a.m.server, Cmd: a.m.cmd}
+				Name: "v" + fam + " " + a.m.name, Target: a.m.server, Cmd: a.m.cmd, Provider: pubProvider(a.m)}
 			if a.m.https {
 				x.Kind = "https"
 			}

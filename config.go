@@ -15,13 +15,14 @@ import (
 )
 
 var builtinSettings = map[string]string{
-	"log":     "on",
-	"profile": "quick",
-	"hints":   "on",
-	"order":   "phase",
-	"color":   "auto",
-	"focus":   "",
-	"iface":   "",
+	"log":      "on",
+	"profile":  "quick",
+	"hints":    "on",
+	"order":    "phase",
+	"color":    "auto",
+	"focus":    "",
+	"iface":    "",
+	"escalate": "off",
 }
 
 type Settings struct {
@@ -103,7 +104,7 @@ func (s *Settings) Bool(key string) (bool, string) {
 // Sources lists key=value (layer) for -vv.
 func (s *Settings) Sources() []string {
 	var out []string
-	for _, k := range []string{"profile", "order", "log", "hints", "color", "focus", "iface"} {
+	for _, k := range []string{"profile", "order", "log", "hints", "color", "focus", "iface", "escalate"} {
 		v, src := s.Str(k)
 		out = append(out, fmt.Sprintf("%s=%s (%s)", k, orDash(v), src))
 	}

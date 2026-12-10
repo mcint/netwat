@@ -41,6 +41,8 @@ type Result struct {
 	MS      float64 `json:"ms,omitempty"`
 	Detail  string  `json:"detail,omitempty"`
 	Cmd     string  `json:"cmd,omitempty"` // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
+
+	Provider string `json:"-"` // the probe's provider word, for the defensive row filter (select.go)
 }
 
 type Opts struct {
@@ -57,6 +59,8 @@ type Opts struct {
 	Names    []string
 	Servers  []string
 	Phases   []string        // selected, canonical order
+	Sel      *Selection      // parsed selection token: per-phase filters, escalating parts
+	Escalate bool            // the escalate setting: '+' on every part
 	Sections map[string]bool // selected: printed and judged
 	Run      map[string]bool // selected + implicit deps: gathered
 	Profile  string
@@ -88,7 +92,7 @@ func cli(args []string) int {
 			cmd, args = args[0], args[1:]
 		}
 	}
-	if _, ok, _ := parsePhases(cmd); ok {
+	if _, ok, _ := parseSelection(cmd); ok {
 		return runCheck("phases", append([]string{cmd}, args...))
 	}
 	switch cmd {
@@ -117,6 +121,11 @@ phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
   dns            one phase            reach,dns     a list
   ..pub          up to and including  net..         from, onward
   dns..net       a range              info          alias for net
+  PHASES:F[:F…]  filter what runs     :quad9        a filter on every phase it fits
+  reach:4,dns:cf per-part filters     dns:9.9.9.10  an IP overrides the targets
+  dns:github.com a name to resolve    dns+          on failure, rerun earlier phases
+  filters: quad9 q9 cloudflare cf google opendns ipify <captive name> · 4 v4 6 v6 ·
+           gw internet sys public lan ts stub os custom · tcp icmp captive lookup canary
 
 commands
   (none)     every phase, profile quick
@@ -138,7 +147,7 @@ flags
   -4                   skip IPv6
   -json                JSON lines, then a summary record
   -explain             print each row's deeper command on its own line
-  -[no-]log -[no-]hints -[no-]color
+  -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
                        each also settable in ~/.config/netcheck/config.json and NETCHECK_<KEY>
                        precedence: built-in < config < env < flag
 
@@ -169,7 +178,7 @@ func runCheck(cmd string, args []string) int {
 	fs.Var(&names, "name", "")
 	fs.Var(&servers, "server", "")
 	// layered settings: --key / --no-key for switches, --key=VAL for strings
-	for _, k := range []string{"log", "hints", "color"} {
+	for _, k := range []string{"log", "hints", "color", "escalate"} {
 		fs.Bool(k, false, "")
 		fs.Bool("no-"+k, false, "")
 	}
@@ -208,7 +217,7 @@ func runCheck(cmd string, args []string) int {
 			break
 		}
 		if phaseTok == "" && cmd != "phases" && len(names) == 0 {
-			if _, ok, _ := parsePhases(rest[0]); ok {
+			if _, ok, _ := parseSelection(rest[0]); ok {
 				phaseTok, args = rest[0], rest[1:]
 				continue
 			}
@@ -226,9 +235,9 @@ func runCheck(cmd string, args []string) int {
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch k := f.Name; k {
-		case "log", "hints", "color":
+		case "log", "hints", "color", "escalate":
 			set.SetFlag(k, "on")
-		case "no-log", "no-hints", "no-color":
+		case "no-log", "no-hints", "no-color", "no-escalate":
 			set.SetFlag(strings.TrimPrefix(k, "no-"), "off")
 		case "profile", "order", "focus", "iface":
 			set.SetFlag(k, f.Value.String())
@@ -243,9 +252,9 @@ func runCheck(cmd string, args []string) int {
 		}
 	})
 
-	o.Phases = phaseOrder
+	o.Sel = allPhases()
 	if phaseTok != "" {
-		sel, ok, err := parsePhases(phaseTok)
+		sel, ok, err := parseSelection(phaseTok)
 		if !ok || err != nil {
 			if err == nil {
 				err = fmt.Errorf("not a phase list: %q (phases: %s)", phaseTok, strings.Join(phaseOrder, ","))
@@ -253,14 +262,16 @@ func runCheck(cmd string, args []string) int {
 			fmt.Fprintln(os.Stderr, "netcheck:", err)
 			return 3
 		}
-		o.Phases = sel
+		o.Sel = sel
 	}
+	o.Phases = o.Sel.Phases
 	o.Sections = map[string]bool{}
 	for _, p := range o.Phases {
 		o.Sections[p] = true
 	}
 	o.Run = withDeps(o.Phases)
 
+	names = append(listFlag(o.Sel.Names), names...) // hostname words (dns:github.com) are names
 	if len(names) == 0 {
 		names = listFlag{"example.com"}
 	}
@@ -275,6 +286,7 @@ func runCheck(cmd string, args []string) int {
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")
 	o.Hints, _ = set.Bool("hints")
+	o.Escalate, _ = set.Bool("escalate")
 	o.Focus = map[string]bool{}
 	if f, _ := set.Str("focus"); f != "" {
 		if sel, ok, _ := parsePhases(f); ok {
@@ -360,14 +372,47 @@ func (r *Runner) emit(x Result) { r.out <- x }
 func check(o *Opts) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 2*o.Timeout+2*time.Second)
-	defer cancel()
-	ctx = withRaw(ctx, o.Raw)
 
 	start := time.Now()
-	r := newRunner(o)
 	pr := newPrinter(o, os.Stdout)
 	pr.header()
+
+	results, ni := runPass(ctx, o, pr)
+	view := o // what the verdict and history cover: both passes when escalated
+	if ctx.Err() == nil {
+		if failed, more := escalation(o.Sel, o.Escalate, results); len(more) > 0 {
+			pr.escalated(failed, more)
+			rs2, ni2 := runPass(ctx, o.pass(more), pr) // only after the first pass, under its own cap
+			results = append(results, rs2...)
+			if ni == nil {
+				ni = ni2
+			}
+			view = o.union(more)
+		}
+	}
+
+	interrupted := errors.Is(context.Cause(ctx), context.Canceled)
+	v := verdict(results, view)
+	if interrupted {
+		v.notes = append([]string{"interrupted — partial results"}, v.notes...)
+	}
+	dur := time.Since(start)
+	logPath := ""
+	if o.Log {
+		logPath = saveRun(view, ni, results, v, dur)
+	}
+	pr.summary(v, len(results), dur, ni, logPath)
+	return v.exit
+}
+
+// runPass runs o's phases once, every probe concurrently under one cap. It
+// returns the selected rows in arrival order (printed through pr as the
+// reorder buffer releases them) and the NetInfo, if net ran.
+func runPass(sigctx context.Context, o *Opts, pr *printer) ([]Result, *NetInfo) {
+	ctx, cancel := context.WithTimeout(sigctx, 2*o.Timeout+2*time.Second)
+	defer cancel()
+	ctx = withRaw(ctx, o.Raw)
+	r := newRunner(o)
 
 	var results []Result
 	done := make(chan struct{})
@@ -413,19 +458,7 @@ func check(o *Opts) int {
 	r.wg.Wait()
 	close(r.out)
 	<-done
-
-	interrupted := errors.Is(context.Cause(ctx), context.Canceled)
-	v := verdict(results, o)
-	if interrupted {
-		v.notes = append([]string{"interrupted — partial results"}, v.notes...)
-	}
-	dur := time.Since(start)
-	logPath := ""
-	if o.Log {
-		logPath = saveRun(o, ni, results, v, dur)
-	}
-	pr.summary(v, len(results), dur, ni, logPath)
-	return v.exit
+	return results, ni
 }
 
 // ---------------------------------------------------------------- output

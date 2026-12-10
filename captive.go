@@ -118,7 +118,7 @@ func (r *Runner) captiveProbe(ctx context.Context, ep captiveEP) {
 			return http.ErrUseLastResponse
 		},
 	}
-	x := Result{Section: "reach", Kind: "captive", Class: ep.name, Name: "captive " + ep.name, Target: ep.url}
+	x := Result{Section: "reach", Kind: "captive", Class: ep.name, Name: "captive " + ep.name, Target: ep.url, Provider: ep.name}
 	x.Cmd = "curl -sv " + ep.url
 	req, _ := http.NewRequestWithContext(ctx, "GET", ep.url, nil)
 	t0 := time.Now()
