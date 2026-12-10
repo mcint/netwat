@@ -144,7 +144,7 @@ flags
   -4                   skip IPv6
   -json                JSON lines, then a summary record
   -explain             print each row's deeper command on its own line
-  -[no-]log -[no-]hints -[no-]color
+  -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
                        each also settable in ~/.config/netcheck/config.json and NETCHECK_<KEY>
                        precedence: built-in < config < env < flag
 
@@ -175,7 +175,7 @@ func runCheck(cmd string, args []string) int {
 	fs.Var(&names, "name", "")
 	fs.Var(&servers, "server", "")
 	// layered settings: --key / --no-key for switches, --key=VAL for strings
-	for _, k := range []string{"log", "hints", "color"} {
+	for _, k := range []string{"log", "hints", "color", "escalate"} {
 		fs.Bool(k, false, "")
 		fs.Bool("no-"+k, false, "")
 	}
@@ -232,9 +232,9 @@ func runCheck(cmd string, args []string) int {
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch k := f.Name; k {
-		case "log", "hints", "color":
+		case "log", "hints", "color", "escalate":
 			set.SetFlag(k, "on")
-		case "no-log", "no-hints", "no-color":
+		case "no-log", "no-hints", "no-color", "no-escalate":
 			set.SetFlag(strings.TrimPrefix(k, "no-"), "off")
 		case "profile", "order", "focus", "iface":
 			set.SetFlag(k, f.Value.String())
@@ -283,6 +283,7 @@ func runCheck(cmd string, args []string) int {
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")
 	o.Hints, _ = set.Bool("hints")
+	o.Escalate, _ = set.Bool("escalate")
 	o.Focus = map[string]bool{}
 	if f, _ := set.Str("focus"); f != "" {
 		if sel, ok, _ := parsePhases(f); ok {
@@ -368,14 +369,47 @@ func (r *Runner) emit(x Result) { r.out <- x }
 func check(o *Opts) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 2*o.Timeout+2*time.Second)
-	defer cancel()
-	ctx = withRaw(ctx, o.Raw)
 
 	start := time.Now()
-	r := newRunner(o)
 	pr := newPrinter(o, os.Stdout)
 	pr.header()
+
+	results, ni := runPass(ctx, o, pr)
+	view := o // what the verdict and history cover: both passes when escalated
+	if ctx.Err() == nil {
+		if failed, more := escalation(o.Sel, o.Escalate, results); len(more) > 0 {
+			pr.escalated(failed, more)
+			rs2, ni2 := runPass(ctx, o.pass(more), pr) // only after the first pass, under its own cap
+			results = append(results, rs2...)
+			if ni == nil {
+				ni = ni2
+			}
+			view = o.union(more)
+		}
+	}
+
+	interrupted := errors.Is(context.Cause(ctx), context.Canceled)
+	v := verdict(results, view)
+	if interrupted {
+		v.notes = append([]string{"interrupted — partial results"}, v.notes...)
+	}
+	dur := time.Since(start)
+	logPath := ""
+	if o.Log {
+		logPath = saveRun(view, ni, results, v, dur)
+	}
+	pr.summary(v, len(results), dur, ni, logPath)
+	return v.exit
+}
+
+// runPass runs o's phases once, every probe concurrently under one cap. It
+// returns the selected rows in arrival order (printed through pr as the
+// reorder buffer releases them) and the NetInfo, if net ran.
+func runPass(sigctx context.Context, o *Opts, pr *printer) ([]Result, *NetInfo) {
+	ctx, cancel := context.WithTimeout(sigctx, 2*o.Timeout+2*time.Second)
+	defer cancel()
+	ctx = withRaw(ctx, o.Raw)
+	r := newRunner(o)
 
 	var results []Result
 	done := make(chan struct{})
@@ -421,19 +455,7 @@ func check(o *Opts) int {
 	r.wg.Wait()
 	close(r.out)
 	<-done
-
-	interrupted := errors.Is(context.Cause(ctx), context.Canceled)
-	v := verdict(results, o)
-	if interrupted {
-		v.notes = append([]string{"interrupted — partial results"}, v.notes...)
-	}
-	dur := time.Since(start)
-	logPath := ""
-	if o.Log {
-		logPath = saveRun(o, ni, results, v, dur)
-	}
-	pr.summary(v, len(results), dur, ni, logPath)
-	return v.exit
+	return results, ni
 }
 
 // ---------------------------------------------------------------- output

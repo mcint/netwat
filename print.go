@@ -114,6 +114,15 @@ func (p *printer) header() {
 	}
 }
 
+// escalated introduces the second pass: a dim header, or a JSONL record.
+func (p *printer) escalated(failed, more []string) {
+	if p.o.JSON {
+		_ = json.NewEncoder(p.w).Encode(map[string]any{"type": "escalate", "failed": failed, "phases": more})
+		return
+	}
+	fmt.Fprintln(p.w, p.c("2", "── escalated: "+strings.Join(failed, ",")+" failed → "+strings.Join(more, ",")))
+}
+
 func (p *printer) mark(s Status) string {
 	switch s {
 	case OK:
