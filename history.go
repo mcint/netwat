@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -58,6 +59,30 @@ type runRec struct {
 	Exit    int       `json:"exit"`
 	Notes   []string  `json:"notes"`
 	Results []Result  `json:"results"`
+	// own interface: which MAC this host used on the network (rotation shows up per net)
+	SelfIf      string `json:"self_if,omitempty"`
+	SelfMAC     string `json:"self_mac,omitempty"`
+	SelfPrivate bool   `json:"self_private,omitempty"`
+}
+
+// selfMAC: the default-route interface's MAC; when that is a tunnel without
+// one, the DHCP (physical) interface's.
+func selfMAC(ni *NetInfo) (ifc, mac string, private bool) {
+	if ni == nil {
+		return "", "", false
+	}
+	cands := []string{ni.GW4If, ni.GW6If}
+	if ni.DHCP != nil {
+		cands = append(cands, ni.DHCP.Iface)
+	}
+	for _, name := range cands {
+		for _, i := range ni.Ifaces {
+			if name != "" && i.Name == name && len(i.MAC) > 0 {
+				return i.Name, i.MAC.String(), locallyAdministered(i.MAC)
+			}
+		}
+	}
+	return "", "", false
 }
 
 func netID(ni *NetInfo) string {
@@ -91,6 +116,7 @@ func saveRun(o *Opts, ni *NetInfo, rs []Result, v Verdict, dur time.Duration) st
 	if ni != nil && ni.DHCP != nil {
 		rec.Domain = ni.DHCP.Domain
 	}
+	rec.SelfIf, rec.SelfMAC, rec.SelfPrivate = selfMAC(ni)
 	var raws []RawCmd
 	if o.Raw != nil {
 		raws = o.Raw.All()
@@ -115,10 +141,16 @@ func runStmts(rec runRec, profile, phases string, raws []RawCmd) []stmt {
 		notes = []string{}
 	}
 	nj, _ := json.Marshal(notes)
-	st := []stmt{{`INSERT INTO runs(ts, version, os, netid, dhcp_domain, profile, phases, dur_ms, exit, notes)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	priv := 0
+	if rec.SelfPrivate {
+		priv = 1
+	}
+	st := []stmt{{`INSERT INTO runs(ts, version, os, netid, dhcp_domain, profile, phases, dur_ms, exit, notes,
+		self_if, self_mac, self_private)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		[]any{rec.TS.Format(time.RFC3339Nano), clean(rec.Version), clean(rec.OS), clean(rec.NetID), clean(rec.Domain),
-			clean(profile), clean(phases), rec.DurMS, rec.Exit, clean(string(nj))}}}
+			clean(profile), clean(phases), rec.DurMS, rec.Exit, clean(string(nj)),
+			clean(rec.SelfIf), clean(rec.SelfMAC), priv}}}
 	for _, x := range rec.Results {
 		st = append(st, stmt{`INSERT INTO rows(run_id, section, kind, class, fam, name, target, status, ms, detail, cmd)
 			VALUES(` + curRun + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -157,6 +189,11 @@ var migrations = [][]string{
 		`CREATE TABLE IF NOT EXISTS run_raw(run_id INTEGER NOT NULL REFERENCES runs(id), cmd TEXT, sha TEXT,
 			ms REAL, err TEXT)`,
 		`CREATE INDEX IF NOT EXISTS run_raw_run ON run_raw(run_id)`,
+	},
+	{ // 2: v0.6.1 — own MAC per run
+		`ALTER TABLE runs ADD COLUMN self_if TEXT`,
+		`ALTER TABLE runs ADD COLUMN self_mac TEXT`,
+		`ALTER TABLE runs ADD COLUMN self_private INTEGER`,
 	},
 }
 
@@ -274,7 +311,7 @@ func openExisting() (store, error) {
 
 // loadRuns returns the last n runs (all if n <= 0), oldest first.
 func loadRuns(s store, n int) ([]historyRun, error) {
-	q := "SELECT id, ts, netid, dhcp_domain, exit, notes FROM runs ORDER BY id DESC"
+	q := "SELECT id, ts, netid, dhcp_domain, exit, notes, self_mac, self_private FROM runs ORDER BY id DESC"
 	var args []any
 	if n > 0 {
 		q += " LIMIT ?"
@@ -291,6 +328,7 @@ func loadRuns(s store, n int) ([]historyRun, error) {
 		hr.TS, _ = time.Parse(time.RFC3339Nano, colStr(r["ts"]))
 		hr.NetID, hr.Domain, hr.Exit = colStr(r["netid"]), colStr(r["dhcp_domain"]), int(colInt(r["exit"]))
 		_ = json.Unmarshal([]byte(colStr(r["notes"])), &hr.Notes)
+		hr.SelfMAC, hr.SelfPrivate = colStr(r["self_mac"]), colInt(r["self_private"]) == 1
 		j := len(rows) - 1 - i
 		runs[j], idx[hr.ID] = hr, j
 	}
@@ -344,6 +382,7 @@ func historyCmd(w io.Writer, args []string) int {
 			last      time.Time
 			dns       map[string][]float64
 			dom       string
+			own       []string // distinct own MACs, first-seen order; * = private
 		}
 		m := map[string]*agg{}
 		var order []*agg
@@ -362,12 +401,26 @@ func historyCmd(w io.Writer, args []string) int {
 			for c, v := range dnsMS(rr.Results) {
 				a.dns[c] = append(a.dns[c], v)
 			}
+			if rr.SelfMAC != "" {
+				m := rr.SelfMAC
+				if rr.SelfPrivate {
+					m += "*"
+				}
+				if !slices.Contains(a.own, m) {
+					a.own = append(a.own, m)
+				}
+			}
 		}
 		sort.SliceStable(order, func(i, j int) bool { return order[i].last.After(order[j].last) })
 		fmt.Fprintf(w, "%-20s %-10s %5s %6s  %-16s %s\n", "net", "domain", "runs", "broken", "last", "median dns ms")
 		for _, a := range order {
-			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s\n", trunc(a.id, 20), trunc(orDash(a.dom), 10), a.runs,
-				100*float64(a.bad)/float64(a.runs), a.last.Format("2006-01-02 15:04"), medians(a.dns))
+			own := ""
+			if len(a.own) > 0 {
+				sort.Strings(a.own)
+				own = "  own " + strings.Join(a.own, " ")
+			}
+			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s%s\n", trunc(a.id, 20), trunc(orDash(a.dom), 10), a.runs,
+				100*float64(a.bad)/float64(a.runs), a.last.Format("2006-01-02 15:04"), medians(a.dns), own)
 		}
 		return 0
 	}
