@@ -77,13 +77,21 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 | profile | reach targets | public resolvers | `pub` methods |
 |---|---|---|---|
 | `quick` | Quad9 v4/v6 and Cloudflare v4 | Quad9 | one DNS method per family |
-| `all` | every built-in (the v0.5 set and more) | every built-in | every method, plus an HTTPS cross-check |
-| named | from `config.json` `profiles.<name>` | … | … |
+| `all` | Quad9 9.9.9.9 and 149.112.112.112, Cloudflare, Google; v6 Quad9, Cloudflare, Google | the same set | every method, plus an HTTPS cross-check |
+| named | from `config.json` `profiles.<name>` (schema below) | … | … |
 
 - **Every profile includes:** the system resolver, and every LAN, tailnet and stub resolver.
 - **Probe footprint** is a design input. Fewer destinations, no TLS (Transport Layer Security) where a plain probe answers the question, and no repeated hits on LAN DNS.
 
-**Interfaces:** rows cover the default-route interface(s) (normally `en0`), any other interface carrying a default route, and the tailnet `utun`. `-i, --iface LIST` overrides this (globs allowed).
+**Named profiles:** `{"extends": "quick", "reach": ["google=8.8.8.8", "1.1.1.1"], "dns": ["quad9=2620:fe::fe"]}`.
+- **Keys:** all optional. Without `extends`, a profile starts empty. A config profile named `quick` or `all` that extends the same name extends the built-in.
+- **Entries:** `[label=]ip`. They are appended to the base and deduped by IP. The family comes from the address. A well-known IP without a label gets its provider's name.
+- **Usage errors (exit 3):** an unknown name, an unknown key, a bad IP, or an `extends` cycle.
+- **`-4`** is applied once, when the profile is resolved.
+
+**Interfaces:** rows cover the default-route interface(s), any other interface carrying a default route, the tailnet `utun`, and `en0` if it's up. `-v` shows every interface. `-i, --iface LIST` overrides both (globs via `path.Match`).
+
+**Resolver classes:** `system`, `public` (from the profile), `lan` (DHCP-offered), `tailnet` (100.100.100.100, plus any resolv.conf entry in 100.64/10 or fd7a:115c:a1e0::/48), `stub` (loopback), `os` (other resolv.conf entries), `custom` (`--server`).
 
 **Verbosity:**
 
