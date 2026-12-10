@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -186,12 +187,24 @@ func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 		add("tailnet", "100.100.100.100")
 	}
 	for _, s := range ni.ResolvConf {
-		if a, err := netip.ParseAddr(s); err == nil && a.IsLoopback() {
-			add("stub", s)
-		} else {
-			add("os", s)
-		}
+		add(resolverClass(s), s)
 	}
+}
+
+// resolverClass classifies an OS-configured resolver. Tailscale's MagicDNS
+// shows up as 100.100.100.100 and as fd7a:115c:a1e0::53; both are tailnet
+// (kept as separate rows: different transports).
+func resolverClass(s string) string {
+	a, err := netip.ParseAddr(s)
+	switch {
+	case err != nil:
+		return "os"
+	case a.IsLoopback():
+		return "stub"
+	case ts4.Contains(a.Unmap()) || ts6.Contains(a):
+		return "tailnet"
+	}
+	return "os"
 }
 
 const canaryName = "netcheck-canary.invalid"
@@ -275,6 +288,7 @@ type Iface struct {
 	Name    string
 	Addrs   []string
 	Tailnet bool
+	MAC     net.HardwareAddr // own hardware address; empty on utun etc.
 }
 
 type DHCP struct {
@@ -304,7 +318,7 @@ func gatherNet(ctx context.Context, verbose bool) *NetInfo {
 			continue
 		}
 		addrs, _ := it.Addrs()
-		ifc := Iface{Name: it.Name}
+		ifc := Iface{Name: it.Name, MAC: it.HardwareAddr}
 		for _, a := range addrs {
 			ipn, ok := a.(*net.IPNet)
 			if !ok {
@@ -328,12 +342,50 @@ func gatherNet(ctx context.Context, verbose bool) *NetInfo {
 	return ni
 }
 
+// showIface: -i globs (path.Match) win; else -v shows every interface; else
+// only those carrying a default route, the tailnet one(s), and en0 (gatherNet
+// lists only interfaces that are up).
+func showIface(i Iface, ni *NetInfo, verbose bool, globs []string) bool {
+	if len(globs) > 0 {
+		for _, g := range globs {
+			if ok, _ := path.Match(strings.TrimSpace(g), i.Name); ok {
+				return true
+			}
+		}
+		return false
+	}
+	return verbose || i.Tailnet || i.Name == "en0" ||
+		(i.Name != "" && (i.Name == ni.GW4If || i.Name == ni.GW6If))
+}
+
+// locallyAdministered: bit 0x02 of the first octet, set by private/randomised
+// Wi-Fi addresses (and VMs); clear on vendor-assigned (OUI) addresses.
+func locallyAdministered(hw net.HardwareAddr) bool {
+	return len(hw) > 0 && hw[0]&0x02 != 0
+}
+
+func macNote(hw net.HardwareAddr) string {
+	if len(hw) == 0 {
+		return ""
+	}
+	if locallyAdministered(hw) {
+		return "mac " + hw.String() + " private"
+	}
+	return "mac " + hw.String()
+}
+
 func (r *Runner) emitNet(ni *NetInfo) {
 	row := func(kind, name string, st Status, det string) {
 		r.emit(Result{Section: "net", Kind: kind, Name: name, Status: st, Detail: det})
 	}
 	for _, i := range ni.Ifaces {
+		if !showIface(i, ni, r.o.Verbose, r.o.Iface) {
+			continue
+		}
 		d := strings.Join(i.Addrs, "  ")
+		if m := macNote(i.MAC); m != "" {
+			d += "  " + m
+		}
 		if i.Tailnet {
 			d += "  [tailnet]"
 		}
