@@ -22,6 +22,7 @@ const (
 	ouiMinEntries = 10000    // a real manuf has ~50k; fewer means an error page
 	ouiMaxBytes   = 64 << 20 // the real file is ~3MB
 	ouiTimeout    = 30 * time.Second
+	ouiMinAge     = 7 * 24 * time.Hour // the publisher's "no more than weekly"
 )
 
 type ouiEnv struct {
@@ -39,14 +40,21 @@ func ouiCmd(args []string, w io.Writer, env ouiEnv) int {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	if len(args) > 1 {
-		sub = "" // no flags or extra arguments
+	force := len(args) == 2 && sub == "update" && (args[1] == "--force" || args[1] == "-force")
+	if len(args) > 1 && !force {
+		sub = "" // no other flags or extra arguments
 	}
 	cache := ouiCachePath(env.getenv, env.home)
 	switch sub {
 	case "path":
 		return ouiPathCmd(w, env)
 	case "update":
+		// The manuf publisher asks for at most weekly downloads.
+		if fi, err := os.Stat(cache); err == nil && !force && time.Since(fi.ModTime()) < ouiMinAge {
+			fmt.Fprintf(w, "cache is %s old (%s); refreshed at most weekly — use update --force\n",
+				ageString(time.Since(fi.ModTime())), cache)
+			return 0
+		}
 		n, err := ouiUpdate(cache)
 		if err != nil {
 			fmt.Fprintln(w, "netcheck oui update:", err)
@@ -70,7 +78,7 @@ func ouiCmd(args []string, w io.Writer, env ouiEnv) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(w, "usage: netcheck oui [path | update | clear]")
+	fmt.Fprintln(w, "usage: netcheck oui [path | update [--force] | clear]")
 	return 3
 }
 

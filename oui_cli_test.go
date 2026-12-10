@@ -76,7 +76,7 @@ func TestOUIUpdateAtomic(t *testing.T) {
 	} {
 		withOUIServer(t, tc.body, tc.code)
 		out.Reset()
-		if rc := ouiCmd([]string{"update"}, &out, env); rc == 0 {
+		if rc := ouiCmd([]string{"update", "--force"}, &out, env); rc == 0 {
 			t.Errorf("%s: rc 0: %s", name, out.String())
 		}
 		if b2, _ := os.ReadFile(cache); !bytes.Equal(b, b2) {
@@ -85,6 +85,34 @@ func TestOUIUpdateAtomic(t *testing.T) {
 		if ents, _ := os.ReadDir(filepath.Dir(cache)); len(ents) != 1 {
 			t.Errorf("%s: leftover temp files: %v", name, ents)
 		}
+	}
+}
+
+// The manuf publisher asks for at most weekly downloads: a fresh cache is kept
+// unless --force; a week-old one is refreshed.
+func TestOUIUpdateWeeklyGuard(t *testing.T) {
+	dir := t.TempDir()
+	fakeOUIRoots(t, dir)
+	env := ouiEnv{getenv: envMap(map[string]string{"XDG_CACHE_HOME": filepath.Join(dir, "cache")}), home: filepath.Join(dir, "home")}
+	cache := filepath.Join(dir, "cache", "netcheck", "manuf")
+	hits := withOUIServer(t, bigManuf(ouiMinEntries+1), http.StatusOK)
+	var out bytes.Buffer
+	if rc := ouiCmd([]string{"update"}, &out, env); rc != 0 || *hits != 1 {
+		t.Fatalf("first update rc %d hits %d: %s", rc, *hits, out.String())
+	}
+	out.Reset()
+	if rc := ouiCmd([]string{"update"}, &out, env); rc != 0 || *hits != 1 || !strings.Contains(out.String(), "--force") {
+		t.Errorf("fresh cache: rc %d hits %d out %q (want no GET and a --force hint)", rc, *hits, out.String())
+	}
+	if rc := ouiCmd([]string{"update", "--force"}, &out, env); rc != 0 || *hits != 2 {
+		t.Errorf("--force: rc %d hits %d", rc, *hits)
+	}
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(cache, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if rc := ouiCmd([]string{"update"}, &out, env); rc != 0 || *hits != 3 {
+		t.Errorf("week-old cache: rc %d hits %d", rc, *hits)
 	}
 }
 

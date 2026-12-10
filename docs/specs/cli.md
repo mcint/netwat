@@ -227,7 +227,7 @@ The row shows the OUI (Organizationally Unique Identifier) prefix and its vendor
 1. `$NETCHECK_OUI`
 2. `~/.config/netcheck/oui.txt`
 3. the cache `$XDG_CACHE_HOME/netcheck/manuf`
-4. Homebrew `share/wireshark/manuf`, `share/arp-scan/ieee-oui.txt` and `share/nmap/nmap-mac-prefixes`
+4. Homebrew (`/opt/homebrew`, `/usr/local`, `/home/linuxbrew/.linuxbrew`) `share/wireshark/manuf`, `share/arp-scan/ieee-oui.txt` and `share/nmap/nmap-mac-prefixes`
 5. Linux `/usr/share/ieee-data/oui.txt`, `/usr/share/hwdata/oui.txt`, `/usr/share/misc/oui.txt`, `/usr/share/arp-scan/ieee-oui.txt` and `/usr/share/nmap/nmap-mac-prefixes`
 
 With no database, the row's hint is `netcheck oui update`. The default view also shows a v6 gateway row when there is a v6 default route. Under `-v`, the neighbour list leaves out permanent, broadcast and multicast entries.
@@ -249,7 +249,10 @@ Contrast (Output): one compact row in the default view. `-v` gives one row per f
 
 Contrast (Record): local cache management, never logged.
 - **`path`** (the default) prints which database is in use, with its age and entry count.
-- **`update`** fetches Wireshark's generated `manuf` from `https://www.wireshark.org/download/automated/data/manuf` into the cache. This is a single plain GET, the only fetch netcheck makes outside a check.
+- **`update [--force]`** fetches Wireshark's generated `manuf` from `https://www.wireshark.org/download/automated/data/manuf` into the cache. This is a single plain GET, the only fetch netcheck makes outside a check.
+  - The new file replaces the cache atomically, and only if it parses to more than 10k entries (the real file is about 59k).
+  - A cache younger than 7 days is kept, because the publisher asks for no more than weekly downloads. `--force` overrides this.
+- **Exit codes:** `path` with no database is 1, and an `update` or `clear` failure is 2.
 - **`clear`** removes the cache.
 
 ### `history [-n N] [--by-net]` · `history diff [A] [B]`
