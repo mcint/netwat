@@ -63,7 +63,8 @@ type Opts struct {
 	Sections map[string]bool // selected: printed and judged
 	Run      map[string]bool // selected + implicit deps: gathered
 	Profile  string
-	Order    string // phase | arrival
+	Prof     *Profile // resolved from Profile + Settings.Profiles (+ -4)
+	Order    string   // phase | arrival
 	Focus    map[string]bool
 	Iface    []string
 	Settings *Settings
@@ -266,6 +267,10 @@ func runCheck(cmd string, args []string) int {
 	o.V = int(v)
 	o.Verbose = o.V >= 1
 	o.Profile, _ = set.Str("profile")
+	if o.Prof, err = resolveProfile(o.Profile, set.Profiles, o.No6); err != nil {
+		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		return 3
+	}
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")
 	o.Hints, _ = set.Bool("hints")

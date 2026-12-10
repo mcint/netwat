@@ -22,26 +22,15 @@ import (
 	"time"
 )
 
+// target: a public destination; the sets live in profile.go.
 type target struct{ label, ip, fam string }
-
-// Quad9 first, by preference.
-var internetTargets = []target{
-	{"quad9", "9.9.9.9", "4"},
-	{"cloudflare", "1.1.1.1", "4"},
-	{"google", "8.8.8.8", "4"},
-	{"quad9", "2620:fe::fe", "6"},
-	{"cloudflare", "2606:4700:4700::1111", "6"},
-}
 
 const slowDNS = 300.0 // ms
 
 // ---------------------------------------------------------------- reach
 
 func (r *Runner) reach(ctx context.Context) {
-	for _, t := range internetTargets {
-		if t.fam == "6" && r.o.No6 {
-			continue
-		}
+	for _, t := range r.o.profile().Reach { // -4 already applied
 		t := t
 		r.spawnIn("reach", func() { r.tcp(ctx, "internet", t) })
 		r.spawnIn("reach", func() { r.ping(ctx, "internet", t) })
@@ -141,10 +130,7 @@ func (r *Runner) dnsBase(ctx context.Context) {
 		r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", n, false) })
 	}
 	r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", canaryName, true) })
-	for _, t := range internetTargets {
-		if t.fam == "6" && (r.o.No6 || t.label != "quad9") {
-			continue
-		}
+	for _, t := range r.o.profile().DNS {
 		t := t
 		r.spawnIn("dns", func() { r.lookup(ctx, "public", t.label, t.ip, "udp", r.o.Names[0], false) })
 		if r.o.TCP && t.fam == "4" {
@@ -175,7 +161,7 @@ func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 		return
 	}
 	seen := map[string]bool{}
-	for _, t := range internetTargets {
+	for _, t := range r.o.profile().DNS { // already queried as public
 		seen[t.ip] = true
 	}
 	for _, s := range r.o.Servers {
