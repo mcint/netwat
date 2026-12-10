@@ -29,9 +29,13 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 		name, nameSrc string
 		wg            sync.WaitGroup
 	)
+	// filters (arp:gw, arp:4, arp:IP) pick gateway rows; the neighbour table is unfiltered
+	gw6ip, _, _ := strings.Cut(ni.GW6, "%")
+	want4 := r.o.want("arp", probeAttrs{fam: "4", class: "gateway", target: ni.GW4})
+	want6 := r.o.want("arp", probeAttrs{fam: "6", class: "gateway", target: gw6ip})
 	wg.Add(1)
 	go func() { defer wg.Done(); table = neighTable(ctx) }()
-	if ni.GW4 != "" && !isTunnel(ni.GW4If) {
+	if ni.GW4 != "" && !isTunnel(ni.GW4If) && want4 {
 		wg.Add(1)
 		go func() { defer wg.Done(); name, nameSrc = r.gatewayName(ctx, ni) }()
 	}
@@ -47,7 +51,7 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 		return neigh{}
 	}
 	var gws []gwView
-	if ni.GW4 != "" {
+	if ni.GW4 != "" && want4 {
 		g := gwView{fam: "4", ip: ni.GW4, iface: ni.GW4If, name: name, nameSrc: nameSrc}
 		if n := lookup(ni.GW4, "4"); n.MAC != "" {
 			g.mac = n.MAC
@@ -59,9 +63,8 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 		}
 		gws = append(gws, g)
 	}
-	if ni.GW6 != "" && !r.o.No6 {
-		ip, _, _ := strings.Cut(ni.GW6, "%")
-		gws = append(gws, gwView{fam: "6", ip: ip, iface: ni.GW6If, mac: lookup(ni.GW6, "6").MAC})
+	if ni.GW6 != "" && !r.o.No6 && want6 {
+		gws = append(gws, gwView{fam: "6", ip: gw6ip, iface: ni.GW6If, mac: lookup(ni.GW6, "6").MAC})
 	}
 
 	var macs []string
@@ -80,7 +83,7 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 	vendors := ouiVendors(macs)
 
 	var out []Result
-	if len(gws) == 0 || gws[0].fam != "4" {
+	if ni.GW4 == "" && want4 {
 		out = append(out, Result{Section: "arp", Kind: "gateway", Fam: "4", Name: "gateway", Status: Skip,
 			Detail: "no IPv4 default route", Cmd: "route -n get default"})
 	}

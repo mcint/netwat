@@ -15,6 +15,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
 	"sort"
@@ -420,4 +421,39 @@ func (o *Opts) pulled(phase string) dimSet {
 		}
 	}
 	return out
+}
+
+// rowAttrs reads a row's filter attributes back, matching what its spawn site
+// used: the family falls back to the target's, the target is the bare IP.
+func rowAttrs(x Result) probeAttrs {
+	a := probeAttrs{provider: x.Provider, fam: x.Fam, class: x.Class, kind: x.Kind}
+	tgt := strings.TrimSuffix(x.Target, "/tcp")
+	if h, _, err := net.SplitHostPort(tgt); err == nil {
+		tgt = h
+	}
+	if ip, err := netip.ParseAddr(tgt); err == nil {
+		a.target = ip.WithZone("").Unmap().String()
+	}
+	switch {
+	case x.Section == "reach" && x.Kind == "captive":
+		a.class = ""
+	case x.Section == "pub":
+		a.class, a.kind = "", ""
+	case x.Section == "arp":
+		a.class, a.kind = "gateway", ""
+	}
+	if a.fam == "" && a.target != "" {
+		a.fam = famOf(a.target)
+	}
+	return a
+}
+
+// wantRow is the defensive filter on rows, behind the spawn-time one: a probe
+// site that missed Opts.want still can't print a filtered row. The arp
+// neighbour table is never filtered.
+func (o *Opts) wantRow(x Result) bool {
+	if x.Section == "arp" && x.Kind != "gateway" {
+		return true
+	}
+	return o.want(x.Section, rowAttrs(x))
 }

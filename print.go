@@ -108,6 +108,9 @@ func (p *printer) header() {
 			line += " (+" + strings.Join(implicit, ",") + " implicit)"
 		}
 		fmt.Fprintln(p.w, p.c("2", line+" · "+strings.Join(p.o.Settings.Sources(), " ")))
+		if p.o.Sel != nil {
+			fmt.Fprintln(p.w, p.c("2", "selection "+p.o.Sel.String()))
+		}
 	}
 }
 

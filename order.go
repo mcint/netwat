@@ -131,7 +131,7 @@ func consume(ctx context.Context, in <-chan Result, o *Opts, out func(Result)) [
 				return rs
 			}
 			if x.Kind != phaseDoneKind {
-				if !o.Sections[x.Section] {
+				if !o.Sections[x.Section] || !o.wantRow(x) {
 					continue
 				}
 				rs = append(rs, x)

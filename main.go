@@ -41,6 +41,8 @@ type Result struct {
 	MS      float64 `json:"ms,omitempty"`
 	Detail  string  `json:"detail,omitempty"`
 	Cmd     string  `json:"cmd,omitempty"` // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
+
+	Provider string `json:"-"` // the probe's provider word, for the defensive row filter (select.go)
 }
 
 type Opts struct {
@@ -90,7 +92,7 @@ func cli(args []string) int {
 			cmd, args = args[0], args[1:]
 		}
 	}
-	if _, ok, _ := parsePhases(cmd); ok {
+	if _, ok, _ := parseSelection(cmd); ok {
 		return runCheck("phases", append([]string{cmd}, args...))
 	}
 	switch cmd {
@@ -117,6 +119,11 @@ phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
   dns            one phase            reach,dns     a list
   ..pub          up to and including  net..         from, onward
   dns..net       a range              info          alias for net
+  PHASES:F[:F…]  filter what runs     :quad9        a filter on every phase it fits
+  reach:4,dns:cf per-part filters     dns:9.9.9.10  an IP overrides the targets
+  dns:github.com a name to resolve    dns+          on failure, rerun earlier phases
+  filters: quad9 q9 cloudflare cf google opendns ipify <captive name> · 4 v4 6 v6 ·
+           gw internet sys public lan ts stub os custom · tcp icmp captive lookup canary
 
 commands
   (none)     every phase, profile quick
@@ -207,7 +214,7 @@ func runCheck(cmd string, args []string) int {
 			break
 		}
 		if phaseTok == "" && cmd != "phases" && len(names) == 0 {
-			if _, ok, _ := parsePhases(rest[0]); ok {
+			if _, ok, _ := parseSelection(rest[0]); ok {
 				phaseTok, args = rest[0], rest[1:]
 				continue
 			}
@@ -242,9 +249,9 @@ func runCheck(cmd string, args []string) int {
 		}
 	})
 
-	o.Phases = phaseOrder
+	o.Sel = allPhases()
 	if phaseTok != "" {
-		sel, ok, err := parsePhases(phaseTok)
+		sel, ok, err := parseSelection(phaseTok)
 		if !ok || err != nil {
 			if err == nil {
 				err = fmt.Errorf("not a phase list: %q (phases: %s)", phaseTok, strings.Join(phaseOrder, ","))
@@ -252,14 +259,16 @@ func runCheck(cmd string, args []string) int {
 			fmt.Fprintln(os.Stderr, "netcheck:", err)
 			return 3
 		}
-		o.Phases = sel
+		o.Sel = sel
 	}
+	o.Phases = o.Sel.Phases
 	o.Sections = map[string]bool{}
 	for _, p := range o.Phases {
 		o.Sections[p] = true
 	}
 	o.Run = withDeps(o.Phases)
 
+	names = append(listFlag(o.Sel.Names), names...) // hostname words (dns:github.com) are names
 	if len(names) == 0 {
 		names = listFlag{"example.com"}
 	}
