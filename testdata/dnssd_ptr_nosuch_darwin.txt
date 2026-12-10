@@ -1,0 +1,5 @@
+DATE: ---Thu 10 Dec 2026---
+12:22:48.292  ...STARTING...
+Timestamp     A/R  Flags         IF  Name                          Type   Class  Rdata
+12:22:48.294  Add  40000002       0  1.42.168.192.in-addr.arpa.    PTR    IN     0.0.0.0    No Such Record
+12:22:48.294  Add  2              0  1.42.168.192.in-addr.arpa.    PTR    IN     0.0.0.0    No Such Record
