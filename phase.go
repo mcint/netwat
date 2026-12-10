@@ -82,6 +82,15 @@ func parsePhases(tok string) (sel []string, ok bool, err error) {
 	return sel, true, err
 }
 
+func needsNet(ph string) bool {
+	for _, n := range phaseNeeds[ph] {
+		if n == "net" {
+			return true
+		}
+	}
+	return false
+}
+
 // withDeps returns the selected phases plus everything they need, transitively.
 func withDeps(sel []string) map[string]bool {
 	out := map[string]bool{}

@@ -43,10 +43,10 @@ func (r *Runner) reach(ctx context.Context) {
 			continue
 		}
 		t := t
-		r.spawn(func() { r.tcp(ctx, "internet", t) })
-		r.spawn(func() { r.ping(ctx, "internet", t) })
+		r.spawnIn("reach", func() { r.tcp(ctx, "internet", t) })
+		r.spawnIn("reach", func() { r.ping(ctx, "internet", t) })
 	}
-	r.spawn(func() { r.captive(ctx) })
+	r.spawnIn("reach", func() { r.captive(ctx) })
 }
 
 func (r *Runner) tcp(ctx context.Context, class string, t target) {
@@ -138,22 +138,22 @@ func (r *Runner) captive(ctx context.Context) {
 func (r *Runner) dnsBase(ctx context.Context) {
 	for _, n := range r.o.Names {
 		n := n
-		r.spawn(func() { r.lookup(ctx, "system", "system", "", "", n, false) })
+		r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", n, false) })
 	}
-	r.spawn(func() { r.lookup(ctx, "system", "system", "", "", canaryName, true) })
+	r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", canaryName, true) })
 	for _, t := range internetTargets {
 		if t.fam == "6" && (r.o.No6 || t.label != "quad9") {
 			continue
 		}
 		t := t
-		r.spawn(func() { r.lookup(ctx, "public", t.label, t.ip, "udp", r.o.Names[0], false) })
+		r.spawnIn("dns", func() { r.lookup(ctx, "public", t.label, t.ip, "udp", r.o.Names[0], false) })
 		if r.o.TCP && t.fam == "4" {
-			r.spawn(func() { r.lookup(ctx, "public", t.label, t.ip, "tcp", r.o.Names[0], false) })
+			r.spawnIn("dns", func() { r.lookup(ctx, "public", t.label, t.ip, "tcp", r.o.Names[0], false) })
 		}
 	}
 	for _, s := range r.o.Servers {
 		s := s
-		r.spawn(func() { r.lookup(ctx, "custom", "custom", s, "udp", r.o.Names[0], false) })
+		r.spawnIn("dns", func() { r.lookup(ctx, "custom", "custom", s, "udp", r.o.Names[0], false) })
 	}
 }
 
@@ -161,14 +161,14 @@ func (r *Runner) dnsBase(ctx context.Context) {
 func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 	if r.o.Run["reach"] {
 		if ni.GW4 != "" {
-			r.spawn(func() { r.ping(ctx, "gateway", target{"gateway", ni.GW4, "4"}) })
+			r.spawnIn("reach", func() { r.ping(ctx, "gateway", target{"gateway", ni.GW4, "4"}) })
 		}
 		if ni.GW6 != "" && !r.o.No6 {
 			gw := ni.GW6
 			if strings.HasPrefix(gw, "fe80") && !strings.Contains(gw, "%") && ni.GW6If != "" {
 				gw += "%" + ni.GW6If
 			}
-			r.spawn(func() { r.ping(ctx, "gateway", target{"gateway", gw, "6"}) })
+			r.spawnIn("reach", func() { r.ping(ctx, "gateway", target{"gateway", gw, "6"}) })
 		}
 	}
 	if !r.o.Run["dns"] {
@@ -186,9 +186,9 @@ func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 			return
 		}
 		seen[ip] = true
-		r.spawn(func() { r.lookup(ctx, class, class, ip, "udp", r.o.Names[0], false) })
+		r.spawnIn("dns", func() { r.lookup(ctx, class, class, ip, "udp", r.o.Names[0], false) })
 		if class == "lan" {
-			r.spawn(func() { r.lookup(ctx, class, class, ip, "udp", canaryName, true) })
+			r.spawnIn("dns", func() { r.lookup(ctx, class, class, ip, "udp", canaryName, true) })
 		}
 	}
 	if ni.DHCP != nil {

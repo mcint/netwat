@@ -297,11 +297,57 @@ type Runner struct {
 	o   *Opts
 	out chan Result
 	wg  sync.WaitGroup
+
+	mu     sync.Mutex
+	pend   map[string]int  // running probes per phase
+	sealed map[string]bool // no more probes will be spawned in the phase
+	fired  map[string]bool // done sentinel sent
 }
 
+// phaseDoneKind marks a sentinel Result: every row of Section has been emitted.
+const phaseDoneKind = "phase-done"
+
+func newRunner(o *Opts) *Runner {
+	return &Runner{o: o, out: make(chan Result, 64),
+		pend: map[string]int{}, sealed: map[string]bool{}, fired: map[string]bool{}}
+}
+
+// spawn runs f concurrently, outside any phase's accounting.
 func (r *Runner) spawn(f func()) {
 	r.wg.Add(1)
 	go func() { defer r.wg.Done(); f() }()
+}
+
+// spawnIn runs f concurrently, counted against phase ph.
+func (r *Runner) spawnIn(ph string, f func()) {
+	r.mu.Lock()
+	r.pend[ph]++
+	r.mu.Unlock()
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		f()
+		r.mu.Lock()
+		r.pend[ph]--
+		fire := r.pend[ph] == 0 && r.sealed[ph] && !r.fired[ph]
+		r.fired[ph] = r.fired[ph] || fire
+		r.mu.Unlock()
+		if fire {
+			r.out <- Result{Section: ph, Kind: phaseDoneKind}
+		}
+	}()
+}
+
+// seal declares that no more probes will be spawned in ph.
+func (r *Runner) seal(ph string) {
+	r.mu.Lock()
+	r.sealed[ph] = true
+	fire := r.pend[ph] == 0 && !r.fired[ph]
+	r.fired[ph] = r.fired[ph] || fire
+	r.mu.Unlock()
+	if fire {
+		r.out <- Result{Section: ph, Kind: phaseDoneKind}
+	}
 }
 func (r *Runner) emit(x Result) { r.out <- x }
 
@@ -313,7 +359,7 @@ func check(o *Opts) int {
 	ctx = withRaw(ctx, o.Raw)
 
 	start := time.Now()
-	r := &Runner{o: o, out: make(chan Result, 64)}
+	r := newRunner(o)
 	pr := &printer{o: o, w: os.Stdout}
 	pr.header()
 
@@ -321,7 +367,7 @@ func check(o *Opts) int {
 	done := make(chan struct{})
 	go func() {
 		for x := range r.out {
-			if !o.Sections[x.Section] {
+			if x.Kind == phaseDoneKind || !o.Sections[x.Section] {
 				continue
 			}
 			pr.row(x)
@@ -330,17 +376,30 @@ func check(o *Opts) int {
 		close(done)
 	}()
 
+	// Phases that need net are sealed only once net has spawned their dependent probes.
 	var ni *NetInfo
-	r.spawn(func() {
-		ni = gatherNet(ctx, o.Verbose) // ~tens of ms; gates gateway + DHCP-DNS probes
-		r.emitNet(ni)
-		r.dependent(ctx, ni)
-	})
+	if o.Run["net"] {
+		r.spawnIn("net", func() {
+			ni = gatherNet(ctx, o.Verbose) // ~tens of ms; gates gateway + DHCP-DNS probes
+			r.emitNet(ni)
+			r.dependent(ctx, ni)
+			for _, ph := range phaseOrder {
+				if needsNet(ph) {
+					r.seal(ph)
+				}
+			}
+		})
+	}
 	if o.Run["reach"] {
 		r.reach(ctx)
 	}
 	if o.Run["dns"] {
 		r.dnsBase(ctx)
+	}
+	for _, ph := range phaseOrder {
+		if !needsNet(ph) || !o.Run["net"] {
+			r.seal(ph)
+		}
 	}
 	r.wg.Wait()
 	close(r.out)
