@@ -87,8 +87,21 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Where filters apply:** they decide what is *spawned*, not just what is printed. Implicit dependencies are never filtered.
 - **Errors:** an unknown word is a usage error (exit 3), and the message lists the known words.
 - **No match:** a filter that matches nothing in a selected phase gives that phase the "no checks ran" note (see Verdict).
+- **Leading `:`:** selects only the phases whose rows can carry the words. `:quad9` runs reach and dns; `:4` runs reach, dns, pub and arp; `:gw` runs reach and arp.
+- **Provider words add targets:** a provider word adds that provider's well-known targets for any family where the profile has none of them. So `dns:cf` under `quick` queries 1.1.1.1. `-4` still applies to targets pulled in this way, but not to explicit IPs.
+- **Missing dimension:** a probe that has no value in a filtered dimension doesn't match. `dns:4` drops the system lookup, and `reach:4` drops the captive probe.
+- **IP overrides in dns:** an override keeps the class of a resolver it matches (lan, tailnet, stub, os). Otherwise it is `public` when it's well known, else `custom`.
+- **IPv6 words:** bracket them to separate them from following words (`dns:[2620:fe::fe]:4`).
+- **Empty words:** an empty word inside a token (`dns::cf`) is a usage error. A trailing `:` is ignored.
+
+**Bare names:** `netcheck github.com` (a dotted name or an IP as the first word) runs the default check with that name, unless a `netcheck-github.com` plugin exists.
 
 **Escalation:** a `+` suffix on a part (`dns+`, `arp:gw+`) runs the part first. If any of its rows fails, every phase *before* the part's first phase is then run, unfiltered, in a second pass. The verdict covers both passes. `escalate` is also a setting (`--escalate`, `NETCHECK_ESCALATE`, `"escalate": true`) that applies `+` to every part. It's off by default. The second pass prints under `── escalated: dns failed → reach`.
+- **Trigger:** only Fail rows trigger it, not Warn or Skip.
+- **What re-runs:** phases that ran only silently as dependencies (net) can run visibly in the second pass.
+- **JSON:** under `--json`, the header is an `{"type":"escalate","failed":[…],"phases":[…]}` record.
+- **History:** records the union of both passes' phases.
+- **arp:** gateway rows are informational, so `arp:gw+` doesn't escalate.
 
 **Profile:** `quick` by default (the env form is `NETCHECK_PROFILE`).
 
@@ -166,6 +179,7 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Chips:**
   - `v4 v6 gw portal`: reach
   - `dns-sys dns-pub dns-lan dns-ts nx`: dns
+  - `dns-custom`: worst over explicitly named servers (`--server`, `dns:IP`); its note names the failing servers
   - `pub-v4 pub-v6`: best of each family
   - `pub-agree`: worst; a Warn means the methods disagree
   - `wifi`: worst

@@ -19,6 +19,10 @@ netcheck                    # quick profile, every phase
 netcheck check              # long run (profile all: more targets, every pub method, full wifi via system_profiler)
 netcheck dns github.com     # one phase; names are positional
 netcheck reach,dns  ..pub  net..  dns..net   # a list, up to, from, a range (dependent phases run silently)
+netcheck github.com         # bare name: default check resolving it
+netcheck :quad9  dns:cf  reach:4  reach:9.9.9.10  dns:github.com   # probe filters (see spec)
+netcheck dns:192.0.2.1+     # + escalates: on failure, also run the phases before it
+netcheck oui update         # cache Wireshark's OUI list (weekly at most) for gateway vendor names
 netcheck -S                 # print rows as probes return instead of in phase order
 netcheck --focus=dns -v     # highlight a phase; -v more rows, -vv stages + setting sources, -vvv raw output
 netcheck --explain          # each row's deeper command on its own line

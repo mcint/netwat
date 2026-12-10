@@ -110,6 +110,30 @@ func TestCaptiveJudge(t *testing.T) {
 	}
 }
 
+func TestLooksLikeName(t *testing.T) {
+	for s, want := range map[string]bool{
+		"github.com": true, "example.com.": true, "9.9.9.9": true, "2620:fe::fe": true, "router.home": true,
+		"history": false, "mtr": false, "speed": false, "-v": false, "a..b": false, "dns:cf": false, "": false,
+	} {
+		if got := looksLikeName(s); got != want {
+			t.Errorf("looksLikeName(%q) = %v", s, got)
+		}
+	}
+}
+
+// An explicitly named DNS server (dns:192.0.2.1) failing must not end "all good".
+func TestVerdictCustomServerFails(t *testing.T) {
+	o := &Opts{Sections: map[string]bool{"dns": true}, Phases: []string{"dns"}}
+	rs := []Result{
+		{Section: "dns", Kind: "lookup", Class: "system", Status: OK},
+		{Section: "dns", Kind: "lookup", Class: "custom", Status: Fail, Target: "192.0.2.1"},
+	}
+	v := verdict(rs, o)
+	if v.facts["dns-custom"] != bad || v.exit < 1 || !strings.Contains(strings.Join(v.notes, " "), "192.0.2.1") {
+		t.Errorf("facts %v exit %d notes %v", v.facts, v.exit, v.notes)
+	}
+}
+
 func TestVerdictNothingRan(t *testing.T) {
 	v := verdict(nil, &Opts{Sections: map[string]bool{"reach": true}, Phases: []string{"reach"}})
 	if v.exit != 1 || !strings.Contains(strings.Join(v.notes, " "), "nothing ran") {

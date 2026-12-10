@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -109,7 +111,42 @@ func cli(args []string) int {
 		usage(os.Stdout)
 		return 0
 	}
+	if findPlugin(cmd) == "" && looksLikeName(cmd) {
+		return runCheck("netcheck", append([]string{cmd}, args...)) // `netcheck github.com`
+	}
 	return runExternal(cmd, args)
+}
+
+// looksLikeName: a bare first word that is an IP or a dotted hostname is a name
+// to check, not a plugin, unless a netcheck-<word> plugin exists.
+func looksLikeName(s string) bool {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	if !strings.Contains(s, ".") || strings.Contains(s, "..") || strings.HasPrefix(s, ".") {
+		return false
+	}
+	for _, r := range s {
+		if !(r == '.' || r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// findPlugin: ~/.config/netcheck/libexec/netcheck-<cmd> (owner-writable only), then PATH.
+func findPlugin(cmd string) string {
+	bin := "netcheck-" + cmd
+	if h, err := os.UserHomeDir(); err == nil {
+		cand := filepath.Join(h, ".config", "netcheck", "libexec", bin)
+		if fi, err := os.Stat(cand); err == nil && fi.Mode()&0o111 != 0 && fi.Mode()&0o022 == 0 {
+			return cand // group/world-writable plugins are ignored
+		}
+	}
+	if p, err := exec.LookPath(bin); err == nil {
+		return p
+	}
+	return ""
 }
 
 func usage(w io.Writer) {
@@ -504,7 +541,7 @@ const (
 	skipped // every matching row was a Skip (e.g. no IPv6 route): shown as –, never "broken"
 )
 
-var factOrder = []string{"v4", "v6", "gw", "portal", "dns-sys", "dns-pub", "dns-lan", "dns-ts", "nx",
+var factOrder = []string{"v4", "v6", "gw", "portal", "dns-sys", "dns-pub", "dns-lan", "dns-ts", "dns-custom", "nx",
 	"pub-v4", "pub-v6", "pub-agree", "wifi", "gw-id"}
 
 type Verdict struct {
@@ -560,7 +597,9 @@ func verdict(rs []Result, o *Opts) Verdict {
 		"dns-pub": agg(rs, true, is("dns", "lookup", "public", "")),
 		"dns-lan": agg(rs, false, is("dns", "lookup", "lan", "")),
 		"dns-ts":  agg(rs, false, is("dns", "lookup", "tailnet", "")),
-		"nx":      agg(rs, false, is("dns", "canary", "", "")),
+		// an explicitly named server (--server, dns:IP) failing is never "all good"
+		"dns-custom": agg(rs, false, is("dns", "lookup", "custom", "")),
+		"nx":         agg(rs, false, is("dns", "canary", "", "")),
 		// pub: best per family (any method answering counts); agree: worst (a Warn = methods disagree)
 		"pub-v4":    agg(rs, true, func(x Result) bool { return x.Section == "pub" && x.Fam == "4" && x.Status != Warn }),
 		"pub-v6":    agg(rs, true, func(x Result) bool { return x.Section == "pub" && x.Fam == "6" && x.Status != Warn }),
@@ -602,6 +641,15 @@ func verdict(rs []Result, o *Opts) Verdict {
 			add(1, "DHCP/LAN DNS server failing — bypass it (public or stub upstream)")
 		} else if f["dns-lan"] == meh {
 			add(1, "DHCP/LAN DNS server slow")
+		}
+		if f["dns-custom"] == bad {
+			var bads []string
+			for _, x := range rs {
+				if x.Section == "dns" && x.Class == "custom" && x.Status == Fail && !slices.Contains(bads, x.Target) {
+					bads = append(bads, x.Target)
+				}
+			}
+			add(1, "named DNS server failing: "+strings.Join(bads, ", "))
 		}
 		if f["dns-ts"] == bad {
 			add(1, "tailnet DNS (100.100.100.100) failing — tailscale status")
@@ -655,21 +703,11 @@ func verdict(rs []Result, o *Opts) Verdict {
 
 func runExternal(cmd string, args []string) int {
 	bin := "netcheck-" + cmd
-	path := ""
-	if h, err := os.UserHomeDir(); err == nil {
-		cand := filepath.Join(h, ".config", "netcheck", "libexec", bin)
-		if fi, err := os.Stat(cand); err == nil && fi.Mode()&0o111 != 0 && fi.Mode()&0o022 == 0 {
-			path = cand // owner-writable only; group/world-writable plugins are ignored
-		}
-	}
+	path := findPlugin(cmd)
 	if path == "" {
-		p, err := exec.LookPath(bin)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "netcheck: unknown command %q (no %s found)\n\n", cmd, bin)
-			usage(os.Stderr)
-			return 3
-		}
-		path = p
+		fmt.Fprintf(os.Stderr, "netcheck: unknown command %q (no %s found)\n\n", cmd, bin)
+		usage(os.Stderr)
+		return 3
 	}
 	c := exec.Command(path, args...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
