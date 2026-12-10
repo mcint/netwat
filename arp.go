@@ -77,7 +77,7 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 			}
 		}
 	}
-	vendors := ouiVendors(macs)
+	vendors, db := ouiVendors(macs)
 
 	var out []Result
 	if len(gws) == 0 || gws[0].fam != "4" {
@@ -85,7 +85,7 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 			Detail: "no IPv4 default route", Cmd: "route -n get default"})
 	}
 	for _, g := range gws {
-		g.vendor = vendors[g.mac]
+		g.vendor, g.ouiDB = vendors[g.mac], db
 		out = append(out, gatewayRow(g))
 	}
 	if r.o.V >= 1 {

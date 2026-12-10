@@ -149,7 +149,8 @@ func dnsSDLine(l string) string {
 // gwView is everything the gateway row shows.
 type gwView struct {
 	fam, ip, iface, mac string
-	vendor              string
+	vendor              string // "" when unknown or private
+	ouiDB               string // the OUI database consulted, "" for none
 	name, nameSrc       string // self-advertised name and where it came from
 	domain              string // DHCP domain: the fallback hint
 }
@@ -162,13 +163,18 @@ func gatewayRow(g gwView) Result {
 	parts := []string{g.ip}
 	switch {
 	case g.mac != "":
-		m := g.mac
-		if macLocal(g.mac) {
-			m += " (private MAC)"
-		} else if g.vendor != "" {
-			m += " " + g.vendor
+		parts = append(parts, g.mac)
+		switch {
+		case macLocal(g.mac):
+			parts = append(parts, "private")
+		case g.vendor != "":
+			parts = append(parts, macOUI(g.mac)+" "+g.vendor)
+		case g.ouiDB != "":
+			parts = append(parts, macOUI(g.mac)+" (unknown vendor)")
+		default:
+			parts = append(parts, macOUI(g.mac)+" (no OUI database)")
+			x.Cmd = "netcheck oui update"
 		}
-		parts = append(parts, m)
 	case strings.HasPrefix(g.iface, "utun") || strings.HasPrefix(g.iface, "ipsec") || strings.HasPrefix(g.iface, "ppp"):
 		parts = append(parts, "via "+g.iface+" (tunnel: no link-layer address)")
 	default:
@@ -215,9 +221,9 @@ func neighRows(ns []neigh, vendors map[string]string, no6 bool) []Result {
 		case n.MAC == "":
 			parts = append(parts, "(incomplete)")
 		case macLocal(n.MAC):
-			parts = append(parts, n.MAC+" (private)")
+			parts = append(parts, n.MAC, "private")
 		case vendors[n.MAC] != "":
-			parts = append(parts, n.MAC+" "+vendors[n.MAC])
+			parts = append(parts, n.MAC, macOUI(n.MAC)+" "+vendors[n.MAC])
 		default:
 			parts = append(parts, n.MAC)
 		}

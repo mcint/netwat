@@ -116,14 +116,28 @@ func TestGatewayRow(t *testing.T) {
 	if x.Section != "arp" || x.Kind != "gateway" || x.Status != Info || x.Cmd != "arp -an" {
 		t.Errorf("%+v", x)
 	}
-	for _, s := range []string{"192.168.42.1", "02:00:00:00:00:01", "private MAC", "ControlPanel.Home", "ptr"} {
+	for _, s := range []string{"192.168.42.1", "02:00:00:00:00:01 · private", "ControlPanel.Home", "ptr"} {
 		if !strings.Contains(x.Detail, s) {
 			t.Errorf("detail %q lacks %q", x.Detail, s)
 		}
 	}
-	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0", mac: "e8:2c:6d:00:00:01", vendor: "SmartRG", domain: "Home"})
-	if !strings.Contains(x.Detail, "SmartRG") || strings.Contains(x.Detail, "private") || !strings.Contains(x.Detail, "Home") {
-		t.Errorf("vendor/domain %q", x.Detail)
+	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0", mac: "e8:2c:6d:00:00:01", vendor: "SmartRG", ouiDB: "/db", domain: "Home"})
+	if !strings.Contains(x.Detail, "e8:2c:6d:00:00:01 · e8:2c:6d SmartRG") || strings.Contains(x.Detail, "private") || !strings.Contains(x.Detail, "Home") || x.Cmd != "arp -an" {
+		t.Errorf("vendor/domain %+v", x)
+	}
+	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0", mac: "e8:2c:6d:00:00:01", ouiDB: "/db"})
+	if !strings.Contains(x.Detail, "e8:2c:6d (unknown vendor)") || x.Cmd != "arp -an" {
+		t.Errorf("unknown vendor %+v", x)
+	}
+	// no database: say so, and point at the command that fetches one
+	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0", mac: "e8:2c:6d:00:00:01"})
+	if !strings.Contains(x.Detail, "e8:2c:6d (no OUI database)") || x.Cmd != "netcheck oui update" || x.Status != Info {
+		t.Errorf("no db %+v", x)
+	}
+	// a private MAC needs no database
+	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0", mac: "02:00:00:00:00:01"})
+	if x.Cmd != "arp -an" || strings.Contains(x.Detail, "database") {
+		t.Errorf("private, no db %+v", x)
 	}
 	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0"})
 	if x.Status != Warn || !strings.Contains(x.Detail, "no MAC") {
@@ -165,5 +179,10 @@ func TestNeighRows(t *testing.T) {
 	}
 	if rs6 := neighRows(ns, nil, true); len(rs6) != 9 {
 		t.Errorf("no6: %d rows", len(rs6))
+	}
+	one := []neigh{{IP: "192.0.2.7", MAC: "e8:2c:6d:00:00:07", Iface: "en0", Fam: "4"}, {IP: "192.0.2.8", MAC: "e8:2c:6d:00:00:08", Iface: "en0", Fam: "4"}}
+	rv := neighRows(one, map[string]string{"e8:2c:6d:00:00:07": "SmartRG"}, false)
+	if !strings.HasPrefix(rv[0].Detail, "e8:2c:6d:00:00:07 · e8:2c:6d SmartRG · en0") || !strings.HasPrefix(rv[1].Detail, "e8:2c:6d:00:00:08 · en0") {
+		t.Errorf("vendor rows %q %q", rv[0].Detail, rv[1].Detail)
 	}
 }

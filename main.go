@@ -96,6 +96,8 @@ func cli(args []string) int {
 		return runCheck(cmd, args)
 	case "history":
 		return runHistory(args)
+	case "oui":
+		return runOUI(args)
 	case "version":
 		fmt.Printf("netcheck %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 		return 0
@@ -121,6 +123,7 @@ commands
   check      every phase (or check PHASES), profile all — the long run
   history    summarize logged runs (-n N, -by-net)
   history diff [A] [B]   rows + raw command output that changed (default: last two runs)
+  oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
   version
   <other>    runs netcheck-<other> from ~/.config/netcheck/libexec or PATH
 
