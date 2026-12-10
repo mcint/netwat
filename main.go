@@ -57,6 +57,8 @@ type Opts struct {
 	Names    []string
 	Servers  []string
 	Phases   []string        // selected, canonical order
+	Sel      *Selection      // parsed selection token: per-phase filters, escalating parts
+	Escalate bool            // the escalate setting: '+' on every part
 	Sections map[string]bool // selected: printed and judged
 	Run      map[string]bool // selected + implicit deps: gathered
 	Profile  string
