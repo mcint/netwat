@@ -1,9 +1,69 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 )
+
+// consume filters unselected sections, prints in phase order and returns rows in arrival order.
+func TestConsume(t *testing.T) {
+	o := &Opts{Phases: []string{"reach", "dns"}, Sections: map[string]bool{"reach": true, "dns": true}, Order: "phase"}
+	in := make(chan Result, 16)
+	for _, x := range []Result{
+		{Section: "dns", Kind: "lookup", Name: "d1"},
+		{Section: "net", Kind: "iface", Name: "implicit"},
+		sentinel("net"), sentinel("dns"),
+		{Section: "reach", Kind: "tcp", Name: "r1"},
+		sentinel("reach"),
+	} {
+		in <- x
+	}
+	close(in)
+	var printed []Result
+	rs := consume(context.Background(), in, o, func(x Result) { printed = append(printed, x) })
+	if g, w := names(printed), "reach/r1 dns/d1"; g != w {
+		t.Errorf("printed %s, want %s", g, w)
+	}
+	if g, w := names(rs), "dns/d1 reach/r1"; g != w {
+		t.Errorf("results %s, want %s (arrival order, no sentinels or unselected rows)", g, w)
+	}
+}
+
+// On cancel (Ctrl-C or the overall cap) the buffer flushes before the stream ends.
+func TestConsumeFlushOnCancel(t *testing.T) {
+	o := &Opts{Phases: []string{"reach", "dns"}, Sections: map[string]bool{"reach": true, "dns": true}, Order: "phase"}
+	in := make(chan Result)
+	ctx, cancel := context.WithCancel(context.Background())
+	printed := make(chan Result, 16)
+	done := make(chan []Result)
+	go func() { done <- consume(ctx, in, o, func(x Result) { printed <- x }) }()
+	in <- Result{Section: "dns", Kind: "lookup", Name: "d1"}
+	in <- sentinel("dns") // reach still pending: nothing printed yet
+	select {
+	case x := <-printed:
+		t.Fatalf("printed before cancel: %v", x)
+	case <-time.After(20 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case x := <-printed:
+		if x.Name != "d1" {
+			t.Errorf("flushed %v", x)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no flush on cancel")
+	}
+	in <- Result{Section: "reach", Kind: "tcp", Name: "late"} // passes straight through
+	if x := <-printed; x.Name != "late" {
+		t.Errorf("after flush got %v", x)
+	}
+	close(in)
+	if rs := <-done; len(rs) != 2 {
+		t.Errorf("results %v", rs)
+	}
+}
 
 func sentinel(ph string) Result { return Result{Section: ph, Kind: phaseDoneKind} }
 

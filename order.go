@@ -5,7 +5,10 @@ package main
 // phase and released in canonical phase order, each phase once its own done
 // sentinel and those of every earlier selected phase have arrived.
 
-import "sort"
+import (
+	"context"
+	"sort"
+)
 
 // kindRank: the fixed row order within each phase; unknown kinds go last.
 var kindRank = map[string][]string{
@@ -109,5 +112,34 @@ func (d *orderer) release(all bool) {
 		}
 		delete(d.buf, ph)
 		d.next++
+	}
+}
+
+// consume drains the runner's stream: rows of unselected sections are dropped,
+// the rest print through an orderer (phase or arrival order, per o.Order).
+// When ctx ends (Ctrl-C or the overall cap) the buffer flushes at once and
+// later rows print as they come. It returns the rows in arrival order.
+func consume(ctx context.Context, in <-chan Result, o *Opts, out func(Result)) []Result {
+	d := newOrderer(o.Phases, o.Order == "arrival", out)
+	var rs []Result
+	stop := ctx.Done()
+	for {
+		select {
+		case x, ok := <-in:
+			if !ok {
+				d.flush()
+				return rs
+			}
+			if x.Kind != phaseDoneKind {
+				if !o.Sections[x.Section] {
+					continue
+				}
+				rs = append(rs, x)
+			}
+			d.add(x)
+		case <-stop:
+			d.flush()
+			stop = nil
+		}
 	}
 }

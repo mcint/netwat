@@ -360,19 +360,13 @@ func check(o *Opts) int {
 
 	start := time.Now()
 	r := newRunner(o)
-	pr := &printer{o: o, w: os.Stdout}
+	pr := newPrinter(o, os.Stdout)
 	pr.header()
 
 	var results []Result
 	done := make(chan struct{})
 	go func() {
-		for x := range r.out {
-			if x.Kind == phaseDoneKind || !o.Sections[x.Section] {
-				continue
-			}
-			pr.row(x)
-			results = append(results, x)
-		}
+		results = consume(ctx, r.out, o, pr.row) // reorder buffer: print order only
 		close(done)
 	}()
 
