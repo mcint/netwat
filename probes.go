@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -35,7 +33,10 @@ func (r *Runner) reach(ctx context.Context) {
 		r.spawnIn("reach", func() { r.tcp(ctx, "internet", t) })
 		r.spawnIn("reach", func() { r.ping(ctx, "internet", t) })
 	}
-	r.spawnIn("reach", func() { r.captive(ctx) })
+	for _, name := range r.o.profile().Captive {
+		ep := captiveEndpoints[name]
+		r.spawnIn("reach", func() { r.captiveProbe(ctx, ep) })
+	}
 }
 
 func (r *Runner) tcp(ctx context.Context, class string, t target) {
@@ -49,8 +50,8 @@ func (r *Runner) tcp(ctx context.Context, class string, t target) {
 	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if err != nil {
 		x.Status, x.Detail, x.MS = Fail, addr+"  "+shortErr(cctx, err), 0
-		if strings.Contains(err.Error(), "address family not supported") {
-			x.Status, x.Detail = Skip, "no IPv"+t.fam+" stack on this host"
+		if noRoute(err) {
+			x.Status, x.Detail = Skip, "no IPv"+t.fam+" route"
 		}
 	} else {
 		c.Close()
@@ -85,42 +86,10 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 		x.MS, _ = strconv.ParseFloat(string(m[1]), 64)
 	case cctx.Err() != nil:
 		x.Status, x.Detail = Fail, t.ip+"  timeout"
+	case noRoute(errors.New(string(out))):
+		x.Status, x.Detail = Skip, "no IPv"+t.fam+" route"
 	default:
 		x.Status, x.Detail = Fail, t.ip+"  "+lastLine(string(out), "no reply")
-	}
-	r.emit(x)
-}
-
-func (r *Runner) captive(ctx context.Context) {
-	const url = "http://captive.apple.com/hotspot-detect.html"
-	cl := &http.Client{
-		Timeout:   r.o.Timeout,
-		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	x := Result{Section: "reach", Kind: "captive", Name: "captive portal", Target: url}
-	x.Cmd = hintFor(runtime.GOOS, x, "")
-	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
-	t0 := time.Now()
-	resp, err := cl.Do(req)
-	if err != nil {
-		x.Status, x.Detail = Fail, "probe failed: "+shortErr(ctx, err)
-		r.emit(x)
-		return
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	resp.Body.Close()
-	x.MS = ms(time.Since(t0))
-	if resp.StatusCode == 200 && strings.Contains(string(body), "Success") {
-		x.Status, x.Detail = OK, "none (apple probe answered Success)"
-	} else {
-		x.Status = Warn
-		x.Detail = fmt.Sprintf("intercepted: HTTP %d", resp.StatusCode)
-		if loc := resp.Header.Get("Location"); loc != "" {
-			x.Detail += " → " + loc
-		}
 	}
 	r.emit(x)
 }
@@ -260,8 +229,8 @@ func (r *Runner) lookup(ctx context.Context, class, label, server, network, name
 		x.Status, x.Detail = Fail, name+"  timeout"
 	case isDE && de.IsNotFound:
 		x.Status, x.Detail = Fail, name+"  NXDOMAIN"
-	case strings.Contains(err.Error(), "address family not supported"):
-		x.Status, x.Detail = Skip, name+"  no IPv6 stack on this host"
+	case noRoute(err):
+		x.Status, x.Detail = Skip, name+"  no IPv6 route"
 	case isDE:
 		x.Status, x.Detail = Fail, name+"  "+de.Err
 	default:

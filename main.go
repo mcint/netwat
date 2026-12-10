@@ -465,6 +465,7 @@ const (
 	good
 	meh
 	bad
+	skipped // every matching row was a Skip (e.g. no IPv6 route): shown as –, never "broken"
 )
 
 var factOrder = []string{"v4", "v6", "gw", "portal", "dns-sys", "dns-pub", "dns-lan", "dns-ts", "nx",
@@ -477,10 +478,15 @@ type Verdict struct {
 }
 
 // agg folds matching rows: best = any success wins; worst = any failure counts.
+// Rows that are all Skip fold to skipped.
 func agg(rs []Result, best bool, pred func(Result) bool) tri {
-	out := na
+	out, sawSkip := na, false
 	for _, x := range rs {
 		if !pred(x) {
+			continue
+		}
+		if x.Status == Skip {
+			sawSkip = true
 			continue
 		}
 		t := map[Status]tri{OK: good, Warn: meh, Fail: bad}[x.Status]
@@ -490,6 +496,9 @@ func agg(rs []Result, best bool, pred func(Result) bool) tri {
 		if out == na || (best && t < out) || (!best && t > out) {
 			out = t
 		}
+	}
+	if out == na && sawSkip {
+		return skipped
 	}
 	return out
 }
@@ -578,6 +587,26 @@ func verdict(rs []Result, o *Opts) Verdict {
 	}
 	if o.Sections["arp"] && f["gw-id"] == meh {
 		add(1, "no gateway MAC on the default interface — ARP not resolving the gateway")
+	}
+	if len(rs) == 0 {
+		add(1, "nothing ran — no checks selected or configured")
+	}
+	for _, ph := range o.Phases {
+		if !o.Sections[ph] || len(rs) == 0 {
+			continue
+		}
+		n := 0
+		for _, x := range rs {
+			if x.Section == ph {
+				n++
+			}
+		}
+		if n == 0 {
+			add(1, ph+": no checks ran")
+		}
+	}
+	if o.Sections["reach"] && f["v6"] == skipped && !o.No6 {
+		v.notes = append(v.notes, "no IPv6 route (v4-only network)")
 	}
 	if o.Sections["reach"] && inet && f["v6"] == bad && !o.No6 {
 		v.notes = append(v.notes, "no IPv6 (fine if this network is v4-only)")

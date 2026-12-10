@@ -33,10 +33,10 @@ func TestResolveProfile(t *testing.T) {
 		err        string
 	}{
 		{name: "quick",
-			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 cloudflare=1.1.1.1/4",
+			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6",
 			dns:   "quad9=9.9.9.9/4 quad9=2620:fe::fe/6"},
 		{name: "quick", no6: true,
-			reach: "quad9=9.9.9.9/4 cloudflare=1.1.1.1/4",
+			reach: "quad9=9.9.9.9/4",
 			dns:   "quad9=9.9.9.9/4"},
 		{name: "all",
 			reach: "quad9=9.9.9.9/4 quad9=149.112.112.112/4 cloudflare=1.1.1.1/4 google=8.8.8.8/4 " +
@@ -48,21 +48,21 @@ func TestResolveProfile(t *testing.T) {
 			dns:   "quad9=9.9.9.9/4 quad9=149.112.112.112/4 cloudflare=1.1.1.1/4 google=8.8.8.8/4"},
 		// extends appends, dedupes by IP, infers label from known IPs, else the IP itself
 		{name: "home", defs: defs,
-			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 cloudflare=1.1.1.1/4 google=8.8.8.8/4",
+			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 google=8.8.8.8/4 cloudflare=1.1.1.1/4",
 			dns:   "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 9.9.9.11=9.9.9.11/4"},
 		{name: "home", defs: defs, no6: true,
-			reach: "quad9=9.9.9.9/4 cloudflare=1.1.1.1/4 google=8.8.8.8/4",
+			reach: "quad9=9.9.9.9/4 google=8.8.8.8/4 cloudflare=1.1.1.1/4",
 			dns:   "quad9=9.9.9.9/4 9.9.9.11=9.9.9.11/4"},
 		{name: "chain", defs: defs,
-			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 cloudflare=1.1.1.1/4 google=8.8.8.8/4",
+			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 google=8.8.8.8/4 cloudflare=1.1.1.1/4",
 			dns:   "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 9.9.9.11=9.9.9.11/4 mine=2001:db8::53/6"},
 		// no extends: starts empty
 		{name: "bare", defs: defs, reach: "192.0.2.1=192.0.2.1/4", dns: ""},
 		// a config profile may redefine a built-in; extending its own name means the built-in
 		{name: "quick", defs: map[string]json.RawMessage{"quick": json.RawMessage(`{"extends":"quick","reach":["8.8.4.4"]}`)},
-			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 cloudflare=1.1.1.1/4 google=8.8.4.4/4",
+			reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 google=8.8.4.4/4",
 			dns:   "quad9=9.9.9.9/4 quad9=2620:fe::fe/6"},
-		{name: "", reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6 cloudflare=1.1.1.1/4", dns: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6"},
+		{name: "", reach: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6", dns: "quad9=9.9.9.9/4 quad9=2620:fe::fe/6"},
 		{name: "nosuch", defs: defs, err: `unknown profile "nosuch"`},
 		{name: "loopA", defs: defs, err: "cycle"},
 		{name: "bad", defs: defs, err: "not-an-ip"},
@@ -92,7 +92,7 @@ func TestResolveProfile(t *testing.T) {
 
 // Opts built without runCheck (tests, library use) still get a usable profile.
 func TestOptsProfileFallback(t *testing.T) {
-	if p := (&Opts{}).profile(); p == nil || len(p.Reach) != 3 {
+	if p := (&Opts{}).profile(); p == nil || len(p.Reach) != 2 {
 		t.Fatalf("zero Opts profile = %+v, want quick", p)
 	}
 	if p := (&Opts{Profile: "all"}).profile(); len(p.Reach) != 7 {

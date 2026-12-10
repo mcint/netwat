@@ -30,13 +30,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"strings"
 )
 
 type Profile struct {
-	Name  string
-	Reach []target
-	DNS   []target
+	Name    string
+	Reach   []target
+	DNS     []target
+	Captive []string // captive endpoint names (captive.go); empty = platform default
 }
 
 var (
@@ -52,7 +54,8 @@ var (
 
 // Quad9 first, by preference.
 var builtinProfiles = map[string]Profile{
-	"quick": {Name: "quick", Reach: []target{quad9v4, quad9v6, cfv4}, DNS: []target{quad9v4, quad9v6}},
+	// quick: one provider per family; redundant targets are noise while debugging
+	"quick": {Name: "quick", Reach: []target{quad9v4, quad9v6}, DNS: []target{quad9v4, quad9v6}},
 	"all":   {Name: "all", Reach: allPublic, DNS: allPublic},
 }
 
@@ -67,6 +70,7 @@ type profileDef struct {
 	Extends string   `json:"extends"`
 	Reach   []string `json:"reach"`
 	DNS     []string `json:"dns"`
+	Captive []string `json:"captive"`
 }
 
 // resolveProfile resolves name ("" means quick) against the built-ins and the
@@ -81,6 +85,14 @@ func resolveProfile(name string, defs map[string]json.RawMessage, no6 bool) (*Pr
 	}
 	if no6 {
 		p.Reach, p.DNS = only4(p.Reach), only4(p.DNS)
+	}
+	if len(p.Captive) == 0 {
+		p.Captive = []string{captiveDefault(runtime.GOOS, nil)}
+	}
+	for _, c := range p.Captive {
+		if _, ok := captiveEndpoints[c]; !ok {
+			return nil, fmt.Errorf("profile %q: unknown captive endpoint %q (known: %s)", name, c, captiveNames())
+		}
 	}
 	return p, nil
 }
@@ -109,7 +121,10 @@ func resolveDef(name string, defs map[string]json.RawMessage, seen map[string]bo
 		if err != nil {
 			return nil, err
 		}
-		p.Reach, p.DNS = base.Reach, base.DNS
+		p.Reach, p.DNS, p.Captive = base.Reach, base.DNS, base.Captive
+	}
+	if len(d.Captive) > 0 {
+		p.Captive = d.Captive
 	}
 	var err error
 	if p.Reach, err = appendTargets(name, p.Reach, d.Reach); err != nil {

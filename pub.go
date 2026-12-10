@@ -155,7 +155,7 @@ func noRoute(err error) bool {
 			return true
 		}
 	}
-	s := err.Error()
+	s := strings.ToLower(err.Error()) // ping6 says "No route to host"
 	for _, p := range []string{"no route to host", "network is unreachable", "can't assign requested address", "address family not supported"} {
 		if strings.Contains(s, p) {
 			return true

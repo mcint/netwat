@@ -200,7 +200,7 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 		if !ok || t == na {
 			continue
 		}
-		chips = append(chips, k+" "+p.mark([]Status{Info, OK, Warn, Fail}[t]))
+		chips = append(chips, k+" "+p.mark([]Status{Info, OK, Warn, Fail, Skip}[t]))
 	}
 	if len(chips) > 0 {
 		fmt.Fprintln(p.w, "  "+strings.Join(chips, "  "))

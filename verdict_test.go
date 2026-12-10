@@ -15,7 +15,7 @@ func TestVerdictNewPhases(t *testing.T) {
 		{Section: "wifi", Kind: "wifi", Name: "wifi", Status: Warn, Detail: "weak signal"},
 	}
 	v := verdict(rs, o)
-	if v.facts["pub-v4"] != good || v.facts["pub-v6"] != na || v.facts["pub-agree"] != meh || v.facts["wifi"] != meh {
+	if v.facts["pub-v4"] != good || v.facts["pub-v6"] != skipped || v.facts["pub-agree"] != meh || v.facts["wifi"] != meh {
 		t.Errorf("facts = %v", v.facts)
 	}
 	all := strings.Join(v.notes, "\n")
