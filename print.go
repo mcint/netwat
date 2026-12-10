@@ -7,14 +7,49 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type printer struct {
-	o *Opts
-	w io.Writer
+	o     *Opts
+	w     io.Writer
+	width int  // terminal columns, for right-aligned hints
+	hints bool // inline `# cmd` hints: tty (colour on), hints on, not JSON
+}
+
+func newPrinter(o *Opts, w io.Writer) *printer {
+	return &printer{o: o, w: w, width: termWidth(), hints: o.Hints && o.Color && !o.JSON}
+}
+
+// termWidth: $COLUMNS, else the terminal's own size, else 100.
+func termWidth() int {
+	if n, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && n > 0 {
+		return n
+	}
+	if n := ttyWidth(os.Stdout.Fd()); n > 0 {
+		return n
+	}
+	return 100
+}
+
+// visibleLen counts the columns a string takes, skipping ANSI SGR sequences.
+func visibleLen(s string) int {
+	n, esc := 0, false
+	for _, r := range s {
+		switch {
+		case esc:
+			esc = r != 'm'
+		case r == '\x1b':
+			esc = true
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 func (p *printer) c(code, s string) string {
@@ -59,7 +94,7 @@ func (p *printer) mark(s Status) string {
 	return p.c("2", "·")
 }
 
-var secColor = map[string]string{"net": "34", "reach": "36", "dns": "35"}
+var secColor = map[string]string{"reach": "36", "dns": "35", "pub": "32", "net": "34", "wifi": "33", "arp": "94"}
 
 func (p *printer) row(x Result) {
 	if p.o.JSON {
@@ -73,14 +108,47 @@ func (p *printer) row(x Result) {
 	if x.MS > 0 {
 		ms = fmt.Sprintf("%.1fms", x.MS)
 	}
-	sec := p.c(secColor[x.Section], fmt.Sprintf("%-5s", strings.ToUpper(x.Section)))
+	secCode := secColor[x.Section]
+	name := fmt.Sprintf("%-24s", trunc(x.Name, 24))
+	if p.o.Focus[x.Section] { // --focus: bright label, bold name; nothing else changes
+		secCode = "1;" + secCode
+		name = p.c("1", name)
+	}
+	sec := p.c(secCode, fmt.Sprintf("%-5s", strings.ToUpper(x.Section)))
 	det := x.Detail
 	if x.Status == Fail {
 		det = p.c("31", det)
 	} else if x.Status == Info || x.Status == Skip {
 		det = p.c("2", det)
 	}
-	fmt.Fprintf(p.w, "%s %s %-24s %8s  %s\n", p.mark(x.Status), sec, trunc(x.Name, 24), ms, det)
+	line := fmt.Sprintf("%s %s %s %8s  %s", p.mark(x.Status), sec, name, ms, det)
+	switch {
+	case x.Cmd == "":
+	case p.o.Explain: // the hint on its own line, in any non-JSON mode
+		line += "\n" + p.c("2", "    $ "+x.Cmd)
+	case p.hints: // right-aligned at the terminal edge, dropped if it would wrap
+		hint := "# " + x.Cmd
+		if pad := p.width - visibleLen(line) - visibleLen(hint); pad >= 2 {
+			line += strings.Repeat(" ", pad) + p.c("2", hint)
+		}
+	}
+	fmt.Fprintln(p.w, line)
+}
+
+// raw prints each captured external command with its output, indented and dim (-vvv).
+func (p *printer) raw(cmds []RawCmd) {
+	for _, c := range cmds {
+		head := fmt.Sprintf("$ %s  (%.1fms)", c.Cmd, c.MS)
+		if c.Err != "" {
+			head += " " + c.Err
+		}
+		fmt.Fprintln(p.w, head)
+		for _, l := range strings.Split(strings.TrimRight(c.Out, "\n"), "\n") {
+			if l != "" {
+				fmt.Fprintln(p.w, p.c("2", "    "+l))
+			}
+		}
+	}
 }
 
 func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logPath string) {
@@ -90,6 +158,9 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 			"checks": n, "ms": ms(dur), "netid": netID(ni), "log": logPath,
 		})
 		return
+	}
+	if p.o.V >= 3 && p.o.Raw != nil {
+		p.raw(p.o.Raw.All())
 	}
 	fmt.Fprintln(p.w, p.c("2", "── verdict "+strings.Repeat("─", 40)))
 	var chips []string
