@@ -2,10 +2,51 @@ package main
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+// ---------------------------------------------------------------- terminal safety
+
+func TestTermSafe(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b]0;pwned\x07": `\x1b]0;pwned\x07`,
+		"\x1b[2J":          `\x1b[2J`,
+		"\u009b31m":        `\u009b31m`,
+		"a\tb\x7fc\r\n":    "a\tb\\x7fc\\x0d\\x0a",
+		"ok … ✓ é":         "ok … ✓ é",
+	} {
+		if got := termSafe(in); got != want {
+			t.Errorf("termSafe(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// Hostile text from the network never reaches the terminal as control codes.
+func TestRowsAndRawAreSanitised(t *testing.T) {
+	for _, h := range []string{"\x1b]0;pwned\x07", "\x1b[2J", "\u009b31m"} {
+		rl := &rawLog{}
+		rl.add(RawCmd{Cmd: "dns-sd " + h, Out: "line " + h + "\n", Err: h})
+		o := &Opts{Color: true, Hints: true, V: 3, Raw: rl}
+		for _, explain := range []bool{false, true} {
+			o.Explain = explain
+			p, b := testPrinter(o, 200, true)
+			p.row(Result{Section: "dns", Name: "n" + h, Detail: "d" + h, Cmd: "c" + h, Status: Fail})
+			p.summary(Verdict{notes: []string{"all good"}, facts: map[string]tri{}}, 0, 0, nil, "")
+			// only our own SGR codes may remain: strip them, then no control may be left
+			for _, r := range sgr.ReplaceAllString(b.String(), "") {
+				if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+					t.Errorf("explain=%v: control %U leaked for %q:\n%q", explain, r, h, b.String())
+					break
+				}
+			}
+		}
+	}
+}
 
 // ---------------------------------------------------------------- printer rows
 
