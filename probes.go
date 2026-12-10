@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ func (r *Runner) tcp(ctx context.Context, class string, t target) {
 	c, err := (&net.Dialer{}).DialContext(cctx, "tcp", addr)
 	x := Result{Section: "reach", Kind: "tcp", Class: class, Fam: t.fam,
 		Name: "tcp" + v6s(t.fam) + " " + t.label, Target: addr, MS: ms(time.Since(t0))}
+	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if err != nil {
 		x.Status, x.Detail, x.MS = Fail, addr+"  "+shortErr(cctx, err), 0
 		if strings.Contains(err.Error(), "address family not supported") {
@@ -69,6 +71,7 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 	argv := pingArgv(t.ip, t.fam == "6", secs)
 	x := Result{Section: "reach", Kind: "icmp", Class: class, Fam: t.fam,
 		Name: "icmp" + v6s(t.fam) + " " + t.label, Target: t.ip}
+	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		x.Status, x.Detail = Skip, "no "+argv[0]
 		r.emit(x)
@@ -100,6 +103,7 @@ func (r *Runner) captive(ctx context.Context) {
 		},
 	}
 	x := Result{Section: "reach", Kind: "captive", Name: "captive portal", Target: url}
+	x.Cmd = hintFor(runtime.GOOS, x, "")
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	t0 := time.Now()
 	resp, err := cl.Do(req)
@@ -235,6 +239,7 @@ func (r *Runner) lookup(ctx context.Context, class, label, server, network, name
 	if canary {
 		x.Kind = "canary"
 	}
+	x.Cmd = hintFor(runtime.GOOS, x, name)
 	cctx, cancel := context.WithTimeout(ctx, r.o.Timeout)
 	defer cancel()
 	t0 := time.Now()
@@ -376,7 +381,23 @@ func macNote(hw net.HardwareAddr) string {
 
 func (r *Runner) emitNet(ni *NetInfo) {
 	row := func(kind, name string, st Status, det string) {
-		r.emit(Result{Section: "net", Kind: kind, Name: name, Status: st, Detail: det})
+		x := Result{Section: "net", Kind: kind, Name: name, Status: st, Detail: det}
+		arg := ""
+		switch kind {
+		case "iface":
+			arg = name
+		case "route":
+			x.Fam = "4"
+			if strings.HasSuffix(name, "v6") {
+				x.Fam = "6"
+			}
+		case "dhcp":
+			if ni.DHCP != nil {
+				arg = ni.DHCP.Iface
+			}
+		}
+		x.Cmd = hintFor(runtime.GOOS, x, arg)
+		r.emit(x)
 	}
 	for _, i := range ni.Ifaces {
 		if !showIface(i, ni, r.o.Verbose, r.o.Iface) {
