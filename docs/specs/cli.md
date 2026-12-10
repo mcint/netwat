@@ -100,7 +100,7 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 | *(none)* | one row per probe; wifi in one compact row; arp shows only the gateway line |
 | `-v` | all interfaces, scoped and mDNS resolvers, every DHCP option, one wifi row per field, the full neighbour table |
 | `-vv` | per-probe stages: which source answered, the command run, which dependencies ran, and which config layer set each value |
-| `-vvv` | the raw command output inline, under its row |
+| `-vvv` | every captured command as `$ cmd  (ms)`, with its output indented and dimmed, in one block after the rows and before the verdict |
 
 ### Order
 
@@ -117,6 +117,9 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
   - **`--focus=LIST`** highlights the listed phases (a bright header and bold rows). It changes nothing else: what runs, the order and the verdict stay the same.
   - **IP colouring** (concept): addresses are tinted by range, one hue family for private ranges, with brightness growing with range size. Separate hues mark CGNAT/tailnet, link-local, ULA (Unique Local Address), loopback and public.
 - **`plain`:** the tty layout with no colour, hints or highlight. It is chosen automatically when stdout isn't a TTY. `NO_COLOR` is honoured.
+  - Contrast: an explicit `--explain` still prints its lines in plain mode, even with `--no-hints`.
+- **Terminal safety:** text that comes from the network (names, PTR records, DHCP domain, SSID, captured output) is escaped before it reaches tty or plain output. Control characters such as ESC and C1 CSI print as `\x1b`. JSON relies on its own escaping.
+- **Row order within a phase:** by kind, then class (internet before gateway; system, public, lan, tailnet, stub, os, custom), then family (4 before 6), then name.
 - **`json`** (`--json`): one JSONL `result` record per row (hints go in a `cmd` field), then a `summary` record.
 - **Footer:** chips, notes, the history location, and the exit code: 0 ok, 1 warn, 2 broken, 3 usage.
 
