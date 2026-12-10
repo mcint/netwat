@@ -14,7 +14,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,26 +24,15 @@ import (
 	"time"
 )
 
+// target: a public destination; the sets live in profile.go.
 type target struct{ label, ip, fam string }
-
-// Quad9 first, by preference.
-var internetTargets = []target{
-	{"quad9", "9.9.9.9", "4"},
-	{"cloudflare", "1.1.1.1", "4"},
-	{"google", "8.8.8.8", "4"},
-	{"quad9", "2620:fe::fe", "6"},
-	{"cloudflare", "2606:4700:4700::1111", "6"},
-}
 
 const slowDNS = 300.0 // ms
 
 // ---------------------------------------------------------------- reach
 
 func (r *Runner) reach(ctx context.Context) {
-	for _, t := range internetTargets {
-		if t.fam == "6" && r.o.No6 {
-			continue
-		}
+	for _, t := range r.o.profile().Reach { // -4 already applied
 		t := t
 		r.spawnIn("reach", func() { r.tcp(ctx, "internet", t) })
 		r.spawnIn("reach", func() { r.ping(ctx, "internet", t) })
@@ -57,6 +48,7 @@ func (r *Runner) tcp(ctx context.Context, class string, t target) {
 	c, err := (&net.Dialer{}).DialContext(cctx, "tcp", addr)
 	x := Result{Section: "reach", Kind: "tcp", Class: class, Fam: t.fam,
 		Name: "tcp" + v6s(t.fam) + " " + t.label, Target: addr, MS: ms(time.Since(t0))}
+	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if err != nil {
 		x.Status, x.Detail, x.MS = Fail, addr+"  "+shortErr(cctx, err), 0
 		if strings.Contains(err.Error(), "address family not supported") {
@@ -79,6 +71,7 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 	argv := pingArgv(t.ip, t.fam == "6", secs)
 	x := Result{Section: "reach", Kind: "icmp", Class: class, Fam: t.fam,
 		Name: "icmp" + v6s(t.fam) + " " + t.label, Target: t.ip}
+	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		x.Status, x.Detail = Skip, "no "+argv[0]
 		r.emit(x)
@@ -110,6 +103,7 @@ func (r *Runner) captive(ctx context.Context) {
 		},
 	}
 	x := Result{Section: "reach", Kind: "captive", Name: "captive portal", Target: url}
+	x.Cmd = hintFor(runtime.GOOS, x, "")
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	t0 := time.Now()
 	resp, err := cl.Do(req)
@@ -141,10 +135,7 @@ func (r *Runner) dnsBase(ctx context.Context) {
 		r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", n, false) })
 	}
 	r.spawnIn("dns", func() { r.lookup(ctx, "system", "system", "", "", canaryName, true) })
-	for _, t := range internetTargets {
-		if t.fam == "6" && (r.o.No6 || t.label != "quad9") {
-			continue
-		}
+	for _, t := range r.o.profile().DNS {
 		t := t
 		r.spawnIn("dns", func() { r.lookup(ctx, "public", t.label, t.ip, "udp", r.o.Names[0], false) })
 		if r.o.TCP && t.fam == "4" {
@@ -175,7 +166,7 @@ func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 		return
 	}
 	seen := map[string]bool{}
-	for _, t := range internetTargets {
+	for _, t := range r.o.profile().DNS { // already queried as public
 		seen[t.ip] = true
 	}
 	for _, s := range r.o.Servers {
@@ -200,12 +191,24 @@ func (r *Runner) dependent(ctx context.Context, ni *NetInfo) {
 		add("tailnet", "100.100.100.100")
 	}
 	for _, s := range ni.ResolvConf {
-		if a, err := netip.ParseAddr(s); err == nil && a.IsLoopback() {
-			add("stub", s)
-		} else {
-			add("os", s)
-		}
+		add(resolverClass(s), s)
 	}
+}
+
+// resolverClass classifies an OS-configured resolver. Tailscale's MagicDNS
+// shows up as 100.100.100.100 and as fd7a:115c:a1e0::53; both are tailnet
+// (kept as separate rows: different transports).
+func resolverClass(s string) string {
+	a, err := netip.ParseAddr(s)
+	switch {
+	case err != nil:
+		return "os"
+	case a.IsLoopback():
+		return "stub"
+	case ts4.Contains(a.Unmap()) || ts6.Contains(a):
+		return "tailnet"
+	}
+	return "os"
 }
 
 const canaryName = "netcheck-canary.invalid"
@@ -236,6 +239,7 @@ func (r *Runner) lookup(ctx context.Context, class, label, server, network, name
 	if canary {
 		x.Kind = "canary"
 	}
+	x.Cmd = hintFor(runtime.GOOS, x, name)
 	cctx, cancel := context.WithTimeout(ctx, r.o.Timeout)
 	defer cancel()
 	t0 := time.Now()
@@ -289,6 +293,7 @@ type Iface struct {
 	Name    string
 	Addrs   []string
 	Tailnet bool
+	MAC     net.HardwareAddr // own hardware address; empty on utun etc.
 }
 
 type DHCP struct {
@@ -318,7 +323,7 @@ func gatherNet(ctx context.Context, verbose bool) *NetInfo {
 			continue
 		}
 		addrs, _ := it.Addrs()
-		ifc := Iface{Name: it.Name}
+		ifc := Iface{Name: it.Name, MAC: it.HardwareAddr}
 		for _, a := range addrs {
 			ipn, ok := a.(*net.IPNet)
 			if !ok {
@@ -342,12 +347,66 @@ func gatherNet(ctx context.Context, verbose bool) *NetInfo {
 	return ni
 }
 
+// showIface: -i globs (path.Match) win; else -v shows every interface; else
+// only those carrying a default route, the tailnet one(s), and en0 (gatherNet
+// lists only interfaces that are up).
+func showIface(i Iface, ni *NetInfo, verbose bool, globs []string) bool {
+	if len(globs) > 0 {
+		for _, g := range globs {
+			if ok, _ := path.Match(strings.TrimSpace(g), i.Name); ok {
+				return true
+			}
+		}
+		return false
+	}
+	return verbose || i.Tailnet || i.Name == "en0" ||
+		(i.Name != "" && (i.Name == ni.GW4If || i.Name == ni.GW6If))
+}
+
+// locallyAdministered: bit 0x02 of the first octet, set by private/randomised
+// Wi-Fi addresses (and VMs); clear on vendor-assigned (OUI) addresses.
+func locallyAdministered(hw net.HardwareAddr) bool {
+	return len(hw) > 0 && hw[0]&0x02 != 0
+}
+
+func macNote(hw net.HardwareAddr) string {
+	if len(hw) == 0 {
+		return ""
+	}
+	if locallyAdministered(hw) {
+		return "mac " + hw.String() + " private"
+	}
+	return "mac " + hw.String()
+}
+
 func (r *Runner) emitNet(ni *NetInfo) {
 	row := func(kind, name string, st Status, det string) {
-		r.emit(Result{Section: "net", Kind: kind, Name: name, Status: st, Detail: det})
+		x := Result{Section: "net", Kind: kind, Name: name, Status: st, Detail: det}
+		arg := ""
+		switch kind {
+		case "iface":
+			arg = name
+		case "route":
+			x.Fam = "4"
+			if strings.HasSuffix(name, "v6") {
+				x.Fam = "6"
+			}
+		case "dhcp":
+			if ni.DHCP != nil {
+				arg = ni.DHCP.Iface
+			}
+		}
+		x.Cmd = hintFor(runtime.GOOS, x, arg)
+		r.emit(x)
 	}
 	for _, i := range ni.Ifaces {
+		if !showIface(i, ni, r.o.Verbose, r.o.Iface) {
+			continue
+		}
 		d := strings.Join(i.Addrs, "  ")
+		if m := macNote(i.MAC); m != "" {
+			d += "  " + m
+		}
 		if i.Tailnet {
 			d += "  [tailnet]"
 		}

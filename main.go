@@ -61,7 +61,8 @@ type Opts struct {
 	Sections map[string]bool // selected: printed and judged
 	Run      map[string]bool // selected + implicit deps: gathered
 	Profile  string
-	Order    string // phase | arrival
+	Prof     *Profile // resolved from Profile + Settings.Profiles (+ -4)
+	Order    string   // phase | arrival
 	Focus    map[string]bool
 	Iface    []string
 	Settings *Settings
@@ -76,7 +77,7 @@ func (l *listFlag) Set(v string) error { *l = append(*l, strings.Split(v, ",")..
 func main() { os.Exit(cli(os.Args[1:])) }
 
 func cli(args []string) int {
-	cmd := "check"
+	cmd := "netcheck" // bare: profile quick; only an explicit `check` means all
 	if len(args) > 0 {
 		switch args[0] {
 		case "-V", "--version":
@@ -92,7 +93,7 @@ func cli(args []string) int {
 		return runCheck("phases", append([]string{cmd}, args...))
 	}
 	switch cmd {
-	case "check":
+	case "netcheck", "check":
 		return runCheck(cmd, args)
 	case "history":
 		return runHistory(args)
@@ -203,7 +204,7 @@ func runCheck(cmd string, args []string) int {
 		if len(rest) == 0 {
 			break
 		}
-		if phaseTok == "" && cmd == "check" && len(names) == 0 {
+		if phaseTok == "" && cmd != "phases" && len(names) == 0 {
 			if _, ok, _ := parsePhases(rest[0]); ok {
 				phaseTok, args = rest[0], rest[1:]
 				continue
@@ -264,6 +265,10 @@ func runCheck(cmd string, args []string) int {
 	o.V = int(v)
 	o.Verbose = o.V >= 1
 	o.Profile, _ = set.Str("profile")
+	if o.Prof, err = resolveProfile(o.Profile, set.Profiles, o.No6); err != nil {
+		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		return 3
+	}
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")
 	o.Hints, _ = set.Bool("hints")
