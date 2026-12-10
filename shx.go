@@ -7,6 +7,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"time"
@@ -74,6 +75,8 @@ func shUntil(ctx context.Context, cap time.Duration, stop func(line string) bool
 	switch {
 	case stopped:
 		werr = nil // we ended it on purpose
+	case errors.Is(ctx.Err(), context.Canceled):
+		werr = errors.New("canceled (another source answered)")
 	case capHit:
 		werr, errCtx = context.DeadlineExceeded, cctx
 	}
