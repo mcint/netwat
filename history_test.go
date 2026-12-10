@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -294,6 +295,33 @@ func TestHistoryDiff(t *testing.T) {
 	for _, bad := range [][]string{{"diff", "0"}, {"diff", "x"}, {"diff", "9"}, {"diff", "-9"}, {"diff", "1", "2", "3"}} {
 		if _, code := historyOut(t, bad...); code == 0 {
 			t.Errorf("%v: want non-zero exit", bad)
+		}
+	}
+}
+
+// BenchmarkSaveRun: one realistic run (40 rows, 12 raw outputs, 200 KB) per op,
+// open + migrate check + one batch, as check() pays it. Compare backends with
+// go test -bench SaveRun [-tags modernc].
+func BenchmarkSaveRun(b *testing.B) {
+	state := b.TempDir()
+	b.Setenv("XDG_STATE_HOME", state)
+	b.Setenv("NETCHECK_LOG_FILE", "")
+	b.Setenv("NETCHECK_DB", "")
+	var rs []Result
+	for i := 0; i < 40; i++ {
+		rs = append(rs, Result{Section: "dns", Kind: "lookup", Class: "system", Name: fmt.Sprintf("host%d.example.com", i),
+			Status: OK, MS: float64(i), Detail: "93.184.215.14"})
+	}
+	var raws []RawCmd
+	for i := 0; i < 12; i++ {
+		raws = append(raws, RawCmd{Cmd: fmt.Sprintf("cmd %d", i), Out: strings.Repeat(fmt.Sprintf("line %d of output\n", i), 1000), MS: 3})
+	}
+	ni := &NetInfo{GWMAC: "aa:bb:cc:00:00:02"}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		raws[0].Out = fmt.Sprintf("changes every run %d\n", i) // one new blob per run, the rest dedupe
+		if saveRun(sampleOpts(raws...), ni, rs, Verdict{}, time.Second) == "" {
+			b.Fatal("saveRun failed")
 		}
 	}
 }
