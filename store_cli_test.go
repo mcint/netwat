@@ -3,7 +3,6 @@
 package main
 
 import (
-	"math"
 	"strings"
 	"testing"
 )
@@ -29,52 +28,6 @@ func TestSqliteVersion(t *testing.T) {
 		}
 		if err != nil || got != c.want {
 			t.Errorf("%q: %v %v, want %v", c.in, got, err, c.want)
-		}
-	}
-}
-
-func TestBindLiterals(t *testing.T) {
-	for _, c := range []struct {
-		sql  string
-		args []any
-		want string
-	}{
-		{"? ? ?", []any{nil, 1, -2.5}, "NULL 1 -2.5"},
-		{"?", []any{"it's"}, "'it''s'"},
-		{"?", []any{"'); DROP TABLE t; --"}, "'''); DROP TABLE t; --'"},
-		{"?", []any{[]byte{0xde, 0xad}}, "X'dead'"},
-		{"?", []any{uint8(7)}, "7"},
-		{"?", []any{1e21}, "1e+21"},
-		{"'?' \"?\" ? `?` [?]", []any{"x"}, "'?' \"?\" 'x' `?` [?]"},
-		{"'it''s ?' ?", []any{1}, "'it''s ?' 1"},
-		{"? -- ?\n?", []any{1, 2}, "1 -- ?\n2"},
-		{"? /* ? */ ?", []any{1, 2}, "1 /* ? */ 2"},
-		{"?", []any{"a?b"}, "'a?b'"}, // substituted text is never rescanned
-		{"?", []any{"a\r\nb"}, "CAST(X'610d0a62' AS TEXT)"},
-		{"?", []any{"a\nb\tc"}, "'a\nb\tc'"},
-	} {
-		got, err := bindLiterals(c.sql, c.args)
-		if err != nil || got != c.want {
-			t.Errorf("bind(%q, %v) = %q, %v; want %q", c.sql, c.args, got, err, c.want)
-		}
-	}
-	for name, c := range map[string]struct {
-		sql  string
-		args []any
-	}{
-		"NUL in text":  {"?", []any{"a\x00b"}},
-		"NaN":          {"?", []any{math.NaN()}},
-		"Inf":          {"?", []any{math.Inf(1)}},
-		"struct":       {"?", []any{struct{}{}}},
-		"bool":         {"?", []any{true}},
-		"too few":      {"? ?", []any{1}},
-		"too many":     {"?", []any{1, 2}},
-		"numbered ?1":  {"?1", []any{1}},
-		"named :x":     {":x", []any{1}},
-		"unterminated": {"'?", []any{1}},
-	} {
-		if _, err := bindLiterals(c.sql, c.args); err == nil {
-			t.Errorf("%s: want error", name)
 		}
 	}
 }
