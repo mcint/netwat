@@ -91,12 +91,18 @@ facet     = word | "(" word *( "," word ) ")"      ; alternatives within ONE dim
 | a hostname (has a dot) | name | the name to resolve (`dns:github.com`). Same as a positional name |
 
 - **Narrowing:** `:` narrows, so facets from different dimensions AND together: `dns:cf:v4` means Cloudflare over v4.
-- **One dimension once:** a dimension appears at most once per part. A second word of the same dimension is a usage error that suggests the alternative form: `dns:cf:quad9` gives "cf and quad9 are both providers; write dns:(cf,quad9)".
+- **One dimension once:** a dimension appears at most once per part. A second word of the same dimension is a usage error that suggests the alternative form: `dns:cf:quad9` gives "cf and quad9 are both providers; write dns:(cf,quad9)". Targets and names count as dimensions too (`dns:9.9.9.9:1.1.1.1` suggests `dns:(9.9.9.9,1.1.1.1)`). The suggestion keeps the part's other facets and its `+`.
 - **Alternatives:** `( … )` holds alternatives within one dimension: `dns:(cf,quad9)`, `reach:(v4,v6)`. Mixing dimensions inside one group is a usage error.
 - **Phase parameters:** `phase( … )` directly after a single phase carries that phase's parameters. Today only `dns` takes them, as record types: `dns(A,AAAA,HTTPS)`, or `dns(HTTPS):cf`.
   - Known types are A, AAAA, HTTPS, SVCB, TXT, MX, NS, CNAME, SOA and CAA, case-insensitive. The default is `(A,AAAA)`.
   - Each type gets its own row per server. Through direct queries, every type is asked. The system path (getaddrinfo) resolves addresses only, so non-address types show there as a Skip: `system path resolves A/AAAA only`.
-  - Parameters on a range or list (`..dns(A)`) are a usage error.
+  - Parameters on a range or list (`..dns(A)`), with no phase (`(A)`), on a phase that takes none (`reach(A)`), or followed by anything but `:` (`dns(A)x`) are usage errors.
+  - **Combining parts:** types are the union over all dns parts.
+  - **Rows:** each typed row keeps kind `lookup` and its class, so the chips aggregate as before. The type is the last word of the row name (`quad9 9.9.9.9 HTTPS`) and the JSON `qtype` field.
+  - **Answers:** a direct answer shows the first record in brief, with `+N` for the rest. NOERROR with no record of that type is OK (`no <TYPE> record`); NXDOMAIN and other rcodes Fail.
+  - **Truncation:** a truncated UDP answer is retried over TCP. If that fails, the row reads `truncated, TCP <err>`.
+  - **Hints and canaries:** hints become `dig @<server> <name> <TYPE>`, and canary rows stay a single address query.
+  - **Quoting:** `(` is shell syntax. Unquoted, bash gives a syntax error and zsh reports `no matches found`, so quote these tokens: `netcheck 'dns(A,HTTPS):cf'`. A shell-safe spelling is an open question.
 - **Family symmetry:** neither family is special in the syntax. Every place that takes `v4` takes `v6`, and every `4` has a `6`: `-4`/`-6` (mutually exclusive), `tcp4`/`tcp6` and `icmp4`/`icmp6` rows, `v4`/`v6` chips, and the `default v4`/`default v6` route rows.
 - **Where filters apply:** they decide what is *spawned*, not just what is printed. Implicit dependencies are never filtered.
 - **Errors:** an unknown word is a usage error (exit 3), and the message lists the known words.
@@ -324,4 +330,6 @@ The data model sketch is in handoff §5.7.
 
 ## Open questions
 
-1. **other:** add or modify anything.
+1. **shell-safe alternation:** the user asked for `( … )` groups, but parentheses need quoting in bash and zsh. A shell-safe alternative is `,` for alternatives within a dimension, `:` to narrow, and separate arguments as separate parts: `netcheck reach:v4 dns:cf,quad9:A,AAAA`. Here record types are one more facet dimension, and shell brace expansion (`dns:{cf,quad9}`) works for free. The cost is that today's `reach,dns` phase list becomes the same "alternatives" rule, applied to the phase dimension. Keep `( )`, switch, or accept both with one canonical form?
+
+2. **other:** add or modify anything.
