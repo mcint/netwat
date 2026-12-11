@@ -12,13 +12,20 @@ reach:9.9.9.10             → phases reach · reach:9.9.9.10
 dns:192.168.1.1            → phases dns · dns:192.168.1.1
 dns:github.com             → phases dns · dns:github.com
 arp:gw                     → phases arp · arp:gateway
+dns:doh                    → phases dns · dns:doh
+dns:dot:quad9              → phases dns · dns:quad9:dot
+dns:tcp                    → phases dns · dns:tcp
+reach:tcp                  → phases reach · reach:tcp
+:tcp                       → phases reach,dns · reach:tcp,dns:tcp
 dns+                       → phases dns · dns+
 dns:192.0.2.1+             → phases dns · dns:192.0.2.1+
 'dns:(cf,quad9):v4'        → phases dns · dns:(cloudflare,quad9):v4
 'reach:(v4,v6)'            → phases reach · reach:(v4,v6)
+'dns:(udp,doh):quad9'      → phases dns · dns:quad9:(doh,udp)
 'dns(A,AAAA,HTTPS):quad9'  → phases dns · dns(A,AAAA,HTTPS):quad9
 'dns:[2620:fe::fe]:v6'     → phases dns · dns:v6:[2620:fe::fe]
 dns:cf:quad9               ✗ cf and quad9 are both providers; write dns:(cf,quad9)
 net..dns                   ✗ phase range "net..dns" runs backwards (order: reach,dns,pub,net,wifi,arp)
 dns:bogus                  ✗ unknown filter word "bogus" (known — provider: android apple arch cf cloudflare fedora firefox gnome google ipify kde opendns q9 quad9 ubuntu windows; family: v4 v6 (aliases 4 6); class: custom gateway gw internet lan os public stub sys system tailnet ts; kind: canary captive icmp lookup tcp; transport (dns): doh dot tcp udp; target: an IP; name: a hostname)
 'reach(A)'                 ✗ reach takes no parameters (only dns does: record types)
+reach:doh                  ✗ reach has no "doh": it is a transport in dns

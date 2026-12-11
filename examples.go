@@ -34,12 +34,19 @@ var selectionExamples = []example{
 	{Token: "dns:192.168.1.1", Says: "query one DNS server"},
 	{Token: "dns:github.com", Says: "resolve github.com in the dns phase"},
 	{Token: "arp:gw", Says: "the gateway's identity rows"},
+	// transports (dns only): the phase decides what a word means
+	{Token: "dns:doh", Says: "DNS-over-HTTPS to each public provider (the transport, not the HTTPS record type)"},
+	{Token: "dns:dot:quad9", Says: "Quad9 over DNS-over-TLS (853)"},
+	{Token: "dns:tcp", Says: "DNS over TCP/53: in dns, tcp is a transport"},
+	{Token: "reach:tcp", Says: "the TCP:443 reach probe: in reach, tcp is a kind"},
+	{Token: ":tcp", Says: "both of the above: each phase reads tcp its own way"},
 	// escalation
 	{Token: "dns+", Says: "dns; if any row fails, also run the phases before it"},
 	{Token: "dns:192.0.2.1+", Says: "escalate when that server fails"},
 	// need quoting: ( ) [ ] are shell syntax in bash and zsh
 	{Token: "dns:(cf,quad9):v4", Says: "alternatives within one dimension go in ( )"},
 	{Token: "reach:(v4,v6)", Says: "both families, explicitly"},
+	{Token: "dns:(udp,doh):quad9", Says: "compare plain DNS with DoH to the same provider"},
 	{Token: "dns(A,AAAA,HTTPS):quad9", Says: "record types are dns parameters (HTTPS is the record type, not DoH)"},
 	{Token: "dns:[2620:fe::fe]:v6", Says: "bracket an IPv6 address to separate it from following words"},
 	// errors, shown so their messages are familiar
@@ -47,6 +54,7 @@ var selectionExamples = []example{
 	{Token: "net..dns", Says: "ranges run forwards", Err: true},
 	{Token: "dns:bogus", Says: "unknown words list the known ones", Err: true},
 	{Token: "reach(A)", Says: "only dns takes parameters", Err: true},
+	{Token: "reach:doh", Says: "a word from another phase says where it belongs", Err: true},
 }
 
 // needsQuoting: characters bash or zsh would interpret (globs, subshells, history).
