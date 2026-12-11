@@ -330,6 +330,32 @@ func TestDNSQueryTCFallsBackToTCP(t *testing.T) {
 	}
 }
 
+// A failed TCP retry returns the truncated UDP reply with the error, so the
+// row can say "truncated" instead of "no record".
+func TestDNSQueryTCRetryFails(t *testing.T) {
+	uc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip("no loopback UDP:", err)
+	}
+	defer uc.Close()
+	go func() {
+		buf := make([]byte, 512)
+		_, from, err := uc.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		r := unhex(t, `0000 8380 0001 0000 0000 0000 `+exQ+` 0010 0001`)
+		copy(r, buf[:2])
+		_, _ = uc.WriteTo(r, from)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	m, err := dnsQueryAddr(ctx, "udp", uc.LocalAddr().String(), "example.com", qtTXT) // nothing listens on TCP
+	if err == nil || m == nil || !m.TC {
+		t.Fatalf("want the truncated reply and an error, got m=%+v err=%v", m, err)
+	}
+}
+
 func TestParseRecordOverruns(t *testing.T) {
 	for name, h := range map[string]string{
 		// an SVCB param claiming 8 bytes of a 2-byte rest

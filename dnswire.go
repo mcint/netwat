@@ -439,19 +439,26 @@ func dnsExchange(ctx context.Context, server, name string, qtype, qclass uint16)
 
 // dnsQuery asks server:53 for name/qtype (class IN) over network (udp or
 // tcp). A truncated UDP reply is asked again over TCP, as dig does: without
-// EDNS a large TXT or HTTPS answer won't fit in 512 bytes.
+// EDNS a large TXT or HTTPS answer won't fit in 512 bytes. When that retry
+// fails, the truncated UDP reply comes back alongside the error, so the
+// caller can say "truncated" rather than "no record".
 func dnsQuery(ctx context.Context, network, server, name string, qtype uint16) (*dnsMsg, error) {
 	return dnsQueryAddr(ctx, network, net.JoinHostPort(server, "53"), name, qtype)
 }
 
 func dnsQueryAddr(ctx context.Context, network, addr, name string, qtype uint16) (*dnsMsg, error) {
-	if network != "tcp" {
-		m, err := exchange(ctx, "udp", addr, name, qtype, qcIN)
-		if err != nil || !m.TC {
-			return m, err
-		}
+	if network == "tcp" {
+		return exchange(ctx, "tcp", addr, name, qtype, qcIN)
 	}
-	return exchange(ctx, "tcp", addr, name, qtype, qcIN)
+	m, err := exchange(ctx, "udp", addr, name, qtype, qcIN)
+	if err != nil || !m.TC {
+		return m, err
+	}
+	tm, err := exchange(ctx, "tcp", addr, name, qtype, qcIN)
+	if err != nil {
+		return m, err
+	}
+	return tm, nil
 }
 
 // exchange: one query to addr over udp or tcp (two-byte length framing, RFC
