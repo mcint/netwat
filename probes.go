@@ -64,7 +64,7 @@ func providerOf(t target) string {
 // for each family the base has none of that provider's (so :quad9 under
 // quick keeps quick's single Quad9 address), then the IP overrides (labelled by provider when well known); deduped by IP.
 // An explicit address runs even under -4.
-func candidates(base []target, pulled dimSet, overrides []string, no6 bool) []target {
+func candidates(base []target, pulled dimSet, overrides []string, no4, no6 bool) []target {
 	seen := map[string]bool{}
 	var out []target
 	add := func(t target) {
@@ -79,7 +79,7 @@ func candidates(base []target, pulled dimSet, overrides []string, no6 bool) []ta
 		has[t.label+t.fam] = true
 	}
 	for _, t := range allPublic { // the profile's own choice wins: pull only what it lacks
-		if pulled[t.label] && !has[t.label+t.fam] && (t.fam == "4" || !no6) {
+		if pulled[t.label] && !has[t.label+t.fam] && !(t.fam == "6" && no6) && !(t.fam == "4" && no4) {
 			add(t)
 		}
 	}
@@ -95,7 +95,7 @@ func candidates(base []target, pulled dimSet, overrides []string, no6 bool) []ta
 
 func reachPlan(o *Opts) []probeSpec {
 	var all []probeSpec
-	for _, t := range candidates(o.profile().Reach, o.pulled("reach"), o.overrides("reach"), o.No6) { // -4 already applied
+	for _, t := range candidates(o.profile().Reach, o.pulled("reach"), o.overrides("reach"), o.No4, o.No6) { // -4/-6 already applied
 		for _, k := range []string{"tcp", "icmp"} {
 			all = append(all, probeSpec{probeAttrs: probeAttrs{provider: providerOf(t), fam: t.fam, class: "internet", kind: k, target: t.ip},
 				phase: "reach", t: t})
@@ -154,7 +154,7 @@ func (r *Runner) tcp(ctx context.Context, class string, t target) {
 	t0 := time.Now()
 	c, err := (&net.Dialer{}).DialContext(cctx, "tcp", addr)
 	x := Result{Section: "reach", Kind: "tcp", Class: class, Fam: t.fam,
-		Name: "tcp" + v6s(t.fam) + " " + t.label, Target: addr, MS: ms(time.Since(t0)), Provider: providerOf(t)}
+		Name: "tcp" + t.fam + " " + t.label, Target: addr, MS: ms(time.Since(t0)), Provider: providerOf(t)}
 	x.Cmd = hintFor(runtime.GOOS, x, "")
 	if err != nil {
 		x.Status, x.Detail, x.MS = Fail, addr+"  "+shortErr(cctx, err), 0
@@ -177,7 +177,7 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 	}
 	argv := pingArgv(t.ip, t.fam == "6", secs)
 	x := Result{Section: "reach", Kind: "icmp", Class: class, Fam: t.fam,
-		Name: "icmp" + v6s(t.fam) + " " + t.label, Target: t.ip}
+		Name: "icmp" + t.fam + " " + t.label, Target: t.ip}
 	if class != "gateway" {
 		x.Provider = providerOf(t)
 	}
@@ -210,7 +210,7 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 // dnsPublic: the resolvers queried as public: the profile's, plus the pulled
 // providers' known resolvers.
 func dnsPublic(o *Opts) []target {
-	return candidates(o.profile().DNS, o.pulled("dns"), nil, o.No6)
+	return candidates(o.profile().DNS, o.pulled("dns"), nil, o.No4, o.No6)
 }
 
 func dnsSpec(class, label, server, network, qname string, canary bool) probeSpec {
@@ -260,7 +260,7 @@ func (r *Runner) dnsBase(ctx context.Context) {
 func dependentPlan(o *Opts, ni *NetInfo) []probeSpec {
 	var all []probeSpec
 	if o.Run["reach"] {
-		if ni.GW4 != "" {
+		if ni.GW4 != "" && !o.No4 {
 			all = append(all, probeSpec{probeAttrs: probeAttrs{fam: "4", class: "gateway", kind: "icmp", target: ni.GW4},
 				phase: "reach", t: target{"gateway", ni.GW4, "4"}})
 		}
@@ -548,17 +548,29 @@ func (r *Runner) emitNet(ni *NetInfo) {
 		}
 		row("iface", i.Name, Info, d)
 	}
-	if ni.GW4 != "" || ni.GW4If != "" {
-		d := "via " + orDash(ni.GW4) + " dev " + orDash(ni.GW4If)
-		if ni.GWMAC != "" {
-			d += "  mac " + ni.GWMAC
+	// both families always get a row; a family without a route is a Skip, and
+	// no route in any family is a Fail
+	has4, has6 := ni.GW4 != "" || ni.GW4If != "", ni.GW6 != "" || ni.GW6If != ""
+	for _, f := range []struct {
+		fam, gw, ifc string
+		has          bool
+	}{{"4", ni.GW4, ni.GW4If, has4}, {"6", ni.GW6, ni.GW6If, has6}} {
+		if !r.o.famOK(f.fam) {
+			continue
 		}
-		row("route", "default v4", Info, d)
-	} else {
-		row("route", "default v4", Warn, "no default route")
-	}
-	if ni.GW6 != "" || ni.GW6If != "" {
-		row("route", "default v6", Info, "via "+orDash(ni.GW6)+" dev "+orDash(ni.GW6If))
+		name := "default v" + f.fam
+		switch {
+		case f.has:
+			d := "via " + orDash(f.gw) + " dev " + orDash(f.ifc)
+			if f.fam == "4" && ni.GWMAC != "" {
+				d += "  mac " + ni.GWMAC
+			}
+			row("route", name, Info, d)
+		case !has4 && !has6:
+			row("route", name, Fail, "no default route (no family has one)")
+		default:
+			row("route", name, Skip, "no IPv"+f.fam+" default route")
+		}
 	}
 	if d := ni.DHCP; d != nil {
 		parts := []string{"dns " + orDash(strings.Join(d.DNS, ", "))}

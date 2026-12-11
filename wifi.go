@@ -30,8 +30,11 @@ func (r *Runner) wifi(ctx context.Context) {
 	})
 }
 
-// wifiSlowSource: whether to spend ~4s on system_profiler (channel, signal, rate).
-func wifiSlowSource(o *Opts) bool { return o.Profile == "all" || o.V >= 1 }
+// deepSources: whether to spend time on slow or wait-prone sources
+// (system_profiler ~4s; gateway PTR/mDNS name lookups): the long run or -v.
+func deepSources(o *Opts) bool { return o.Profile == "all" || o.V >= 1 }
+
+func wifiSlowSource(o *Opts) bool { return deepSources(o) }
 
 func (r *Runner) wifiDarwin(ctx context.Context) []Result {
 	// system_profiler is the slow one: start it first, give it twice the probe cap

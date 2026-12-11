@@ -44,13 +44,16 @@ func httpsMethod(fam, url string) pubMethod {
 
 // pubMethods: quick (and any named profile) = cloudflare per family;
 // all = every method, plus the HTTPS cross-check. Ordered v4 first.
-func pubMethods(profile string, no6 bool) []pubMethod {
-	ms := []pubMethod{dnsMethod("cloudflare", "4", "1.1.1.1", "whoami.cloudflare", qtTXT, qcCH)}
-	if profile == "all" {
-		ms = append(ms,
-			dnsMethod("opendns", "4", "208.67.222.222", "myip.opendns.com", qtA, qcIN),
-			dnsMethod("google", "4", "216.239.32.10", "o-o.myaddr.l.google.com", qtTXT, qcIN), // ns1.google.com
-			httpsMethod("4", "https://api.ipify.org"))
+func pubMethods(profile string, no4, no6 bool) []pubMethod {
+	var ms []pubMethod
+	if !no4 {
+		ms = append(ms, dnsMethod("cloudflare", "4", "1.1.1.1", "whoami.cloudflare", qtTXT, qcCH))
+		if profile == "all" {
+			ms = append(ms,
+				dnsMethod("opendns", "4", "208.67.222.222", "myip.opendns.com", qtA, qcIN),
+				dnsMethod("google", "4", "216.239.32.10", "o-o.myaddr.l.google.com", qtTXT, qcIN), // ns1.google.com
+				httpsMethod("4", "https://api.ipify.org"))
+		}
 	}
 	if no6 {
 		return ms
@@ -90,13 +93,13 @@ func pubAttrs(m pubMethod) probeAttrs {
 // pubPlan: the profile's methods, plus every method of a pulled provider
 // (pub:opendns runs OpenDNS under quick), then Opts.want.
 func pubPlan(o *Opts) []pubMethod {
-	ms := pubMethods(o.Profile, o.No6)
+	ms := pubMethods(o.Profile, o.No4, o.No6)
 	if pulled := o.pulled("pub"); len(pulled) > 0 {
 		have := map[string]bool{}
 		for _, m := range ms {
 			have[m.name+m.fam] = true
 		}
-		for _, m := range pubMethods("all", o.No6) {
+		for _, m := range pubMethods("all", o.No4, o.No6) {
 			if pulled[pubProvider(m)] && !have[m.name+m.fam] {
 				ms = append(ms, m)
 			}

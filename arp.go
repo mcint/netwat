@@ -31,11 +31,13 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 	)
 	// filters (arp:gw, arp:4, arp:IP) pick gateway rows; the neighbour table is unfiltered
 	gw6ip, _, _ := strings.Cut(ni.GW6, "%")
-	want4 := r.o.want("arp", probeAttrs{fam: "4", class: "gateway", target: ni.GW4})
+	want4 := r.o.want("arp", probeAttrs{fam: "4", class: "gateway", target: ni.GW4}) && !r.o.No4
 	want6 := r.o.want("arp", probeAttrs{fam: "6", class: "gateway", target: gw6ip})
 	wg.Add(1)
 	go func() { defer wg.Done(); table = neighTable(ctx) }()
-	if ni.GW4 != "" && !isTunnel(ni.GW4If) && want4 {
+	// gateway name lookups (PTR, mDNS) can each wait the whole cap when nothing
+	// answers: only in the deep run (check / -v); quick stays local and instant
+	if ni.GW4 != "" && !isTunnel(ni.GW4If) && want4 && deepSources(r.o) {
 		wg.Add(1)
 		go func() { defer wg.Done(); name, nameSrc = r.gatewayName(ctx, ni) }()
 	}
@@ -52,7 +54,7 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 	}
 	var gws []gwView
 	if ni.GW4 != "" && want4 {
-		g := gwView{fam: "4", ip: ni.GW4, iface: ni.GW4If, name: name, nameSrc: nameSrc}
+		g := gwView{fam: "4", ip: ni.GW4, iface: ni.GW4If, name: name, nameSrc: nameSrc, nameSkipped: !deepSources(r.o)}
 		if n := lookup(ni.GW4, "4"); n.MAC != "" {
 			g.mac = n.MAC
 		} else if ni.GWMAC != "" {
@@ -89,10 +91,14 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 	}
 	for _, g := range gws {
 		g.vendor, g.ouiDB = vendors[g.mac], db
-		out = append(out, gatewayRow(g))
+		x := gatewayRow(g)
+		if !deepSources(r.o) && g.fam == "4" && !strings.HasPrefix(x.Cmd, "netcheck oui") {
+			x.Cmd = "netcheck arp -v" // the name lookups
+		}
+		out = append(out, x)
 	}
 	if r.o.V >= 1 {
-		out = append(out, neighRows(table, vendors, r.o.No6)...)
+		out = append(out, neighRows(table, vendors, r.o.No4, r.o.No6)...)
 	}
 	return out
 }

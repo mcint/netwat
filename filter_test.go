@@ -79,13 +79,13 @@ func TestCandidatesPull(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	q9 := dimSet{"quad9": true}
-	if got := ips(candidates([]target{quad9v4}, q9, nil, false)); got != "9.9.9.9 2620:fe::fe" {
+	if got := ips(candidates([]target{quad9v4}, q9, nil, false, false)); got != "9.9.9.9 2620:fe::fe" {
 		t.Errorf("quad9 over a v4-only base: %s", got)
 	}
-	if got := ips(candidates(nil, q9, nil, false)); got != "9.9.9.9 149.112.112.112 2620:fe::fe" {
+	if got := ips(candidates(nil, q9, nil, false, false)); got != "9.9.9.9 149.112.112.112 2620:fe::fe" {
 		t.Errorf("quad9 over an empty base: %s", got)
 	}
-	if got := ips(candidates(nil, q9, []string{"2620:fe::9"}, true)); got != "9.9.9.9 149.112.112.112 2620:fe::9" {
+	if got := ips(candidates(nil, q9, []string{"2620:fe::9"}, false, true)); got != "9.9.9.9 149.112.112.112 2620:fe::9" {
 		t.Errorf("-4 drops pulled v6, keeps an explicit address: %s", got)
 	}
 }

@@ -155,7 +155,7 @@ func TestGatewayRow(t *testing.T) {
 
 func TestNeighRows(t *testing.T) {
 	ns := append(parseArpDarwin(fixture(t, "arp_an_darwin.txt")), parseNdpDarwin(fixture(t, "ndp_an_darwin.txt"))...)
-	rs := neighRows(ns, map[string]string{"02:00:00:00:00:02": "should-not-show"}, false)
+	rs := neighRows(ns, map[string]string{"02:00:00:00:00:02": "should-not-show"}, false, false)
 	// permanent entries (own addresses, multicast, tunnels) and broadcast are noise
 	for _, x := range rs {
 		if strings.Contains(x.Detail, "ff:ff:ff:ff:ff:ff") || strings.HasPrefix(x.Name, "224.") || strings.Contains(x.Detail, "utun") {
@@ -177,11 +177,11 @@ func TestNeighRows(t *testing.T) {
 	if !strings.Contains(rs[1].Detail, "private") || strings.Contains(rs[1].Detail, "should-not-show") {
 		t.Errorf("private MACs get no vendor: %q", rs[1].Detail)
 	}
-	if rs6 := neighRows(ns, nil, true); len(rs6) != 9 {
+	if rs6 := neighRows(ns, nil, false, true); len(rs6) != 9 {
 		t.Errorf("no6: %d rows", len(rs6))
 	}
 	one := []neigh{{IP: "192.0.2.7", MAC: "e8:2c:6d:00:00:07", Iface: "en0", Fam: "4"}, {IP: "192.0.2.8", MAC: "e8:2c:6d:00:00:08", Iface: "en0", Fam: "4"}}
-	rv := neighRows(one, map[string]string{"e8:2c:6d:00:00:07": "SmartRG"}, false)
+	rv := neighRows(one, map[string]string{"e8:2c:6d:00:00:07": "SmartRG"}, false, false)
 	if !strings.HasPrefix(rv[0].Detail, "e8:2c:6d:00:00:07 · e8:2c:6d SmartRG · en0") || !strings.HasPrefix(rv[1].Detail, "e8:2c:6d:00:00:08 · en0") {
 		t.Errorf("vendor rows %q %q", rv[0].Detail, rv[1].Detail)
 	}

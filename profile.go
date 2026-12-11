@@ -170,6 +170,24 @@ func appendTargets(profile string, base []target, entries []string) ([]target, e
 	return base, nil
 }
 
+// applyNo4: -6 keeps only IPv6 targets (the dual of resolveProfile's no6).
+func applyNo4(p *Profile, no4 bool) {
+	if p == nil || !no4 {
+		return
+	}
+	p.Reach, p.DNS = onlyFam(p.Reach, "6"), onlyFam(p.DNS, "6")
+}
+
+func onlyFam(ts []target, fam string) []target {
+	var out []target
+	for _, t := range ts {
+		if t.fam == fam {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func only4(ts []target) []target {
 	var out []target
 	for _, t := range ts {
@@ -191,8 +209,10 @@ func (o *Opts) profile() *Profile {
 		defs = o.Settings.Profiles
 	}
 	if p, err := resolveProfile(o.Profile, defs, o.No6); err == nil {
+		applyNo4(p, o.No4)
 		return p
 	}
 	p, _ := resolveProfile("quick", nil, o.No6)
+	applyNo4(p, o.No4)
 	return p
 }

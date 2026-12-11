@@ -153,6 +153,7 @@ type gwView struct {
 	ouiDB               string // the OUI database consulted, "" for none
 	name, nameSrc       string // self-advertised name and where it came from
 	domain              string // DHCP domain: the fallback hint
+	nameSkipped         bool   // quick run: name lookups not attempted (check / -v)
 }
 
 func gatewayRow(g gwView) Result {
@@ -184,6 +185,8 @@ func gatewayRow(g gwView) Result {
 	switch {
 	case g.name != "":
 		parts = append(parts, strings.TrimSuffix(g.name, ".")+" ("+g.nameSrc+")")
+	case g.nameSkipped:
+		parts = append(parts, "name: -v")
 	case g.domain != "":
 		parts = append(parts, "no name answered · DHCP domain "+g.domain)
 	}
@@ -194,10 +197,10 @@ func gatewayRow(g gwView) Result {
 // neighRows: one row per neighbour (-v), v4 then v6, in address order.
 // Permanent entries (own addresses, multicast, tunnels) and broadcast are left
 // to the raw table; private MACs get no vendor (the OUI is meaningless).
-func neighRows(ns []neigh, vendors map[string]string, no6 bool) []Result {
+func neighRows(ns []neigh, vendors map[string]string, no4, no6 bool) []Result {
 	var keep []neigh
 	for _, n := range ns {
-		if n.Permanent || n.MAC == "ff:ff:ff:ff:ff:ff" || (n.MAC != "" && macMulticast(n.MAC)) || (no6 && n.Fam == "6") {
+		if n.Permanent || n.MAC == "ff:ff:ff:ff:ff:ff" || (n.MAC != "" && macMulticast(n.MAC)) || (no6 && n.Fam == "6") || (no4 && n.Fam == "4") {
 			continue
 		}
 		keep = append(keep, n)

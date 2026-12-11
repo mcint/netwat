@@ -29,11 +29,11 @@ func TestPubMethods(t *testing.T) {
 		{"all", false, "cloudflare4,opendns4,google4,https4,cloudflare6,opendns6,https6"},
 		{"all", true, "cloudflare4,opendns4,google4,https4"},
 	} {
-		if got := methodNames(pubMethods(c.profile, c.no6)); got != c.want {
+		if got := methodNames(pubMethods(c.profile, false, c.no6)); got != c.want {
 			t.Errorf("%s no6=%v: got %s want %s", c.profile, c.no6, got, c.want)
 		}
 	}
-	for _, m := range pubMethods("all", false) {
+	for _, m := range pubMethods("all", false, false) {
 		if m.cmd == "" {
 			t.Errorf("%s%s: no Cmd hint", m.name, m.fam)
 		}

@@ -52,7 +52,8 @@ type Opts struct {
 	JSON     bool
 	V        int  // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
 	Verbose  bool // V >= 1
-	No6      bool
+	No6      bool // -4: only IPv4
+	No4      bool // -6: only IPv6
 	TCP      bool
 	Log      bool
 	Color    bool
@@ -209,6 +210,7 @@ func runCheck(cmd string, args []string) int {
 	fs.DurationVar(&o.Timeout, "timeout", 2*time.Second, "")
 	fs.BoolVar(&o.JSON, "json", false, "")
 	fs.BoolVar(&o.No6, "4", false, "")
+	fs.BoolVar(&o.No4, "6", false, "")
 	fs.BoolVar(&o.TCP, "tcp", false, "")
 	fs.BoolVar(&o.Explain, "explain", false, "")
 	var names, servers listFlag
@@ -320,6 +322,12 @@ func runCheck(cmd string, args []string) int {
 		fmt.Fprintln(os.Stderr, "netcheck:", err)
 		return 3
 	}
+	applyNo4(o.Prof, o.No4)
+	if o.No4 && o.No6 {
+		fmt.Fprintln(os.Stderr, "netcheck: -4 and -6 are mutually exclusive")
+		return 3
+	}
+
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")
 	o.Hints, _ = set.Bool("hints")
@@ -344,6 +352,11 @@ func runCheck(cmd string, args []string) int {
 	}
 	o.Raw = &rawLog{}
 	return check(o)
+}
+
+// famOK: whether a family survives -4 / -6.
+func (o *Opts) famOK(fam string) bool {
+	return !(fam == "6" && o.No6) && !(fam == "4" && o.No4)
 }
 
 // ---------------------------------------------------------------- runner
@@ -688,6 +701,9 @@ func verdict(rs []Result, o *Opts) Verdict {
 		if n == 0 {
 			add(1, ph+": no checks ran")
 		}
+	}
+	if o.Sections["reach"] && f["v4"] == skipped && !o.No4 {
+		v.notes = append(v.notes, "no IPv4 route (v6-only network)")
 	}
 	if o.Sections["reach"] && f["v6"] == skipped && !o.No6 {
 		v.notes = append(v.notes, "no IPv6 route (v4-only network)")
