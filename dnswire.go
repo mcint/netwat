@@ -1,32 +1,70 @@
 package main
 
-// A minimal DNS wire codec: one question out, A/AAAA/TXT/PTR back. net.Resolver
-// can't send CHAOS-class or arbitrary TXT queries to a chosen server, and it
-// discards some real routers' PTR replies (see routerPTR in the test), so the
-// pub and arp phases speak the protocol directly. Parsing is strict about bounds
-// (every short or overrunning packet is an error) and lenient about semantics
-// (answers count in any section; RD/RA/AA are not required).
+// A minimal DNS wire codec: one question out, A/AAAA/TXT/PTR back, plus the
+// record types dns(…) can ask for (rrTypes), each decoded into a short
+// summary. net.Resolver can't send CHAOS-class or arbitrary-type queries to a
+// chosen server, and it discards some real routers' PTR replies (see routerPTR
+// in the test), so the pub and arp phases, and typed dns rows, speak the
+// protocol directly. Parsing is strict about bounds (every short or
+// overrunning packet is an error) and lenient about semantics (answers count
+// in any section; RD/RA/AA are not required).
 
 import (
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	qtA    uint16 = 1
-	qtPTR  uint16 = 12
-	qtTXT  uint16 = 16
-	qtAAAA uint16 = 28
-	qcIN   uint16 = 1
-	qcCH   uint16 = 3
+	qtA     uint16 = 1
+	qtNS    uint16 = 2
+	qtCNAME uint16 = 5
+	qtSOA   uint16 = 6
+	qtPTR   uint16 = 12
+	qtMX    uint16 = 15
+	qtTXT   uint16 = 16
+	qtAAAA  uint16 = 28
+	qtSVCB  uint16 = 64
+	qtHTTPS uint16 = 65
+	qtCAA   uint16 = 257
+	qcIN    uint16 = 1
+	qcCH    uint16 = 3
 )
+
+// rrTypes: the record types a dns(…) parameter can name, in display order.
+var rrTypes = []struct {
+	name string
+	code uint16
+}{
+	{"A", qtA}, {"AAAA", qtAAAA}, {"HTTPS", qtHTTPS}, {"SVCB", qtSVCB}, {"TXT", qtTXT},
+	{"MX", qtMX}, {"NS", qtNS}, {"CNAME", qtCNAME}, {"SOA", qtSOA}, {"CAA", qtCAA},
+}
+
+// rrType looks a type name up, case-insensitively; canon is its upper-case name.
+func rrType(name string) (code uint16, canon string, ok bool) {
+	for _, t := range rrTypes {
+		if strings.EqualFold(t.name, name) {
+			return t.code, t.name, true
+		}
+	}
+	return 0, "", false
+}
+
+func rrTypeNames() string {
+	var ns []string
+	for _, t := range rrTypes {
+		ns = append(ns, t.name)
+	}
+	return strings.Join(ns, " ")
+}
 
 var errShort = errors.New("dns: short packet")
 
@@ -65,7 +103,12 @@ type dnsRR struct {
 	TTL         uint32
 	IP          netip.Addr // A, AAAA
 	TXT         []string   // TXT
-	Target      string     // PTR
+	Target      string     // PTR, NS, CNAME, MX exchange, SVCB/HTTPS target, SOA mname
+	Pref        uint16     // MX preference, SVCB/HTTPS priority
+	Serial      uint32     // SOA
+	Params      []string   // SVCB/HTTPS: "alpn=h3,h2", "ipv4hint=…", …
+	Flags       uint8      // CAA
+	Tag, Value  string     // CAA
 	Section     int        // 1 answer, 2 authority, 3 additional
 }
 
@@ -155,17 +198,157 @@ func readRR(b []byte, off int) (dnsRR, int, error) {
 			rr.TXT = append(rr.TXT, string(rd[i+1:i+1+l]))
 			i += 1 + l
 		}
-	case qtPTR:
+	case qtPTR, qtNS, qtCNAME:
 		t, end, err := readName(b, off)
 		if err != nil {
 			return rr, 0, err
 		}
 		if end > off+rdLen {
-			return rr, 0, errors.New("dns: PTR name overruns rdata")
+			return rr, 0, errors.New("dns: name overruns rdata")
 		}
 		rr.Target = t
+	case qtMX, qtSVCB, qtHTTPS:
+		if rdLen < 3 {
+			return rr, 0, errors.New("dns: short rdata")
+		}
+		rr.Pref = binary.BigEndian.Uint16(rd)
+		t, end, err := readName(b, off+2)
+		if err != nil {
+			return rr, 0, err
+		}
+		if end > off+rdLen {
+			return rr, 0, errors.New("dns: name overruns rdata")
+		}
+		rr.Target = t
+		if rr.Type != qtMX {
+			if rr.Params, err = svcParams(b[end : off+rdLen]); err != nil {
+				return rr, 0, err
+			}
+		}
+	case qtSOA:
+		m, end, err := readName(b, off)
+		if err != nil {
+			return rr, 0, err
+		}
+		if end > off+rdLen {
+			return rr, 0, errors.New("dns: SOA overruns rdata")
+		}
+		if _, end, err = readName(b, end); err != nil { // rname
+			return rr, 0, err
+		}
+		if end+20 > off+rdLen {
+			return rr, 0, errors.New("dns: SOA overruns rdata")
+		}
+		rr.Target, rr.Serial = m, binary.BigEndian.Uint32(b[end:])
+	case qtCAA:
+		if rdLen < 2 || 2+int(rd[1]) > rdLen {
+			return rr, 0, errors.New("dns: CAA tag overruns rdata")
+		}
+		rr.Flags, rr.Tag, rr.Value = rd[0], string(rd[2:2+int(rd[1])]), string(rd[2+int(rd[1]):])
 	}
 	return rr, off + rdLen, nil
+}
+
+// svcParams decodes SVCB/HTTPS key=value pairs (RFC 9460 §2.2): alpn, port and
+// the address hints in full; other keys by name, or as keyN.
+func svcParams(p []byte) ([]string, error) {
+	var out []string
+	for len(p) > 0 {
+		if len(p) < 4 {
+			return nil, errors.New("dns: short SvcParam")
+		}
+		key, l := binary.BigEndian.Uint16(p), int(binary.BigEndian.Uint16(p[2:]))
+		if 4+l > len(p) {
+			return nil, errors.New("dns: SvcParam overruns rdata")
+		}
+		v := p[4 : 4+l]
+		p = p[4+l:]
+		var vs []string
+		switch key {
+		case 0:
+			out = append(out, "mandatory")
+		case 1:
+			for i := 0; i < len(v); {
+				n := int(v[i])
+				if i+1+n > len(v) {
+					return nil, errors.New("dns: alpn overruns SvcParam")
+				}
+				vs = append(vs, string(v[i+1:i+1+n]))
+				i += 1 + n
+			}
+			out = append(out, "alpn="+strings.Join(vs, ","))
+		case 2:
+			out = append(out, "no-default-alpn")
+		case 3:
+			if l != 2 {
+				return nil, errors.New("dns: bad port SvcParam")
+			}
+			out = append(out, fmt.Sprintf("port=%d", binary.BigEndian.Uint16(v)))
+		case 4, 6:
+			n, name := 4, "ipv4hint="
+			if key == 6 {
+				n, name = 16, "ipv6hint="
+			}
+			if l == 0 || l%n != 0 {
+				return nil, errors.New("dns: bad address hint")
+			}
+			for i := 0; i < l; i += n {
+				a, _ := netip.AddrFromSlice(v[i : i+n])
+				vs = append(vs, a.String())
+			}
+			out = append(out, name+strings.Join(vs, ","))
+		case 5:
+			out = append(out, "ech")
+		default:
+			out = append(out, fmt.Sprintf("key%d", key))
+		}
+	}
+	return out, nil
+}
+
+// summary: one record's rdata in brief, much as dig shows it.
+func (rr dnsRR) summary() string {
+	switch rr.Type {
+	case qtA, qtAAAA:
+		if rr.IP.IsValid() {
+			return rr.IP.String()
+		}
+		return ""
+	case qtTXT:
+		var qs []string
+		for _, s := range rr.TXT {
+			qs = append(qs, strconv.Quote(s))
+		}
+		return strings.Join(qs, " ")
+	case qtMX:
+		return fmt.Sprintf("%d %s", rr.Pref, rr.Target)
+	case qtSVCB, qtHTTPS:
+		return strings.Join(append([]string{fmt.Sprint(rr.Pref), rr.Target}, rr.Params...), " ")
+	case qtSOA:
+		return fmt.Sprintf("%s serial %d", rr.Target, rr.Serial)
+	case qtCAA:
+		return fmt.Sprintf("%d %s %s", rr.Flags, rr.Tag, strconv.Quote(rr.Value))
+	}
+	return rr.Target
+}
+
+// summary: the first answer-section record of qtype in brief, with "+N" for
+// the rest (as ipSummary does); "" when there is none.
+func (m *dnsMsg) summary(qtype uint16) string {
+	var rrs []dnsRR
+	for _, rr := range m.Answers {
+		if rr.Section == 1 && rr.Type == qtype {
+			rrs = append(rrs, rr)
+		}
+	}
+	if len(rrs) == 0 {
+		return ""
+	}
+	s := rrs[0].summary()
+	if len(rrs) > 1 {
+		s += fmt.Sprintf(" +%d", len(rrs)-1)
+	}
+	return s
 }
 
 // readName decodes a possibly compressed name at off; it returns the name with
@@ -251,12 +434,35 @@ func rcodeName(c int) string {
 // dnsExchange sends one UDP query to server:53 and waits for the reply with a
 // matching ID until ctx ends. Stray or malformed datagrams are skipped.
 func dnsExchange(ctx context.Context, server, name string, qtype, qclass uint16) (*dnsMsg, error) {
+	return exchange(ctx, "udp", net.JoinHostPort(server, "53"), name, qtype, qclass)
+}
+
+// dnsQuery asks server:53 for name/qtype (class IN) over network (udp or
+// tcp). A truncated UDP reply is asked again over TCP, as dig does: without
+// EDNS a large TXT or HTTPS answer won't fit in 512 bytes.
+func dnsQuery(ctx context.Context, network, server, name string, qtype uint16) (*dnsMsg, error) {
+	return dnsQueryAddr(ctx, network, net.JoinHostPort(server, "53"), name, qtype)
+}
+
+func dnsQueryAddr(ctx context.Context, network, addr, name string, qtype uint16) (*dnsMsg, error) {
+	if network != "tcp" {
+		m, err := exchange(ctx, "udp", addr, name, qtype, qcIN)
+		if err != nil || !m.TC {
+			return m, err
+		}
+	}
+	return exchange(ctx, "tcp", addr, name, qtype, qcIN)
+}
+
+// exchange: one query to addr over udp or tcp (two-byte length framing, RFC
+// 1035 §4.2.2), until ctx ends.
+func exchange(ctx context.Context, network, addr, name string, qtype, qclass uint16) (*dnsMsg, error) {
 	id := uint16(rand.Uint32())
 	q, err := buildQuery(id, name, qtype, qclass)
 	if err != nil {
 		return nil, err
 	}
-	c, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(server, "53"))
+	c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -266,17 +472,41 @@ func dnsExchange(ctx context.Context, server, name string, qtype, qclass uint16)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	if _, err := c.Write(q); err != nil {
+	fail := func(err error) (*dnsMsg, error) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, err
+	}
+	if network == "tcp" {
+		if _, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...)); err != nil {
+			return fail(err)
+		}
+		var l [2]byte
+		if _, err := io.ReadFull(c, l[:]); err != nil {
+			return fail(err)
+		}
+		buf := make([]byte, binary.BigEndian.Uint16(l[:]))
+		if _, err := io.ReadFull(c, buf); err != nil {
+			return fail(err)
+		}
+		m, err := parseMsg(buf)
+		switch {
+		case err != nil:
+			return nil, err
+		case m.ID != id || !m.QR:
+			return nil, errors.New("dns: reply does not match the query")
+		}
+		return m, nil
+	}
+	if _, err := c.Write(q); err != nil {
+		return fail(err)
 	}
 	buf := make([]byte, 4096)
 	for {
 		n, err := c.Read(buf)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, err
+			return fail(err)
 		}
 		m, perr := parseMsg(buf[:n])
 		if perr != nil || m.ID != id || !m.QR {
