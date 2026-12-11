@@ -23,6 +23,7 @@ var builtinSettings = map[string]string{
 	"focus":    "",
 	"iface":    "",
 	"escalate": "off",
+	"quiet":    "off",
 }
 
 type Settings struct {
@@ -104,11 +105,34 @@ func (s *Settings) Bool(key string) (bool, string) {
 // Sources lists key=value (layer) for -vv.
 func (s *Settings) Sources() []string {
 	var out []string
-	for _, k := range []string{"profile", "order", "log", "hints", "color", "focus", "iface", "escalate"} {
+	for _, k := range []string{"profile", "order", "log", "hints", "quiet", "color", "focus", "iface", "escalate"} {
 		v, src := s.Str(k)
 		out = append(out, fmt.Sprintf("%s=%s (%s)", k, orDash(v), src))
 	}
 	return out
+}
+
+// effectiveHints: quiet hides hints as a personal default, but an explicit
+// hints setting at the same or a higher layer wins (-q --hints shows them).
+func effectiveHints(s *Settings) bool {
+	hints, hsrc := s.Bool("hints")
+	quiet, qsrc := s.Bool("quiet")
+	if quiet && layerRank(qsrc) > layerRank(hsrc) {
+		return false
+	}
+	if quiet && hsrc == "built-in" {
+		return false
+	}
+	return hints
+}
+
+func layerRank(src string) int {
+	for i, n := range layerNames {
+		if n == src {
+			return i
+		}
+	}
+	return -1
 }
 
 func parseBool(v string) (bool, bool) {

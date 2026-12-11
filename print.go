@@ -19,11 +19,12 @@ type printer struct {
 	o     *Opts
 	w     io.Writer
 	width int  // terminal columns, for right-aligned hints
+	clip  bool // on a terminal: rows never wrap (hint dropped first, then detail clipped)
 	hints bool // inline `# cmd` hints: tty (colour on), hints on, not JSON
 }
 
 func newPrinter(o *Opts, w io.Writer) *printer {
-	return &printer{o: o, w: w, width: termWidth(), hints: o.Hints && o.Color && !o.JSON}
+	return &printer{o: o, w: w, width: termWidth(), hints: o.Hints && o.Color && !o.JSON, clip: o.Color && !o.JSON}
 }
 
 // termWidth: $COLUMNS, else the terminal's own size, else 100.
@@ -94,8 +95,12 @@ func (p *printer) header() {
 	if p.o.JSON {
 		return
 	}
-	fmt.Fprintf(p.w, "%s %s · %s/%s · %s · %s\n", p.c("1", "netcheck"), version,
+	rest := fmt.Sprintf(" %s · %s/%s · %s · %s", version,
 		runtime.GOOS, runtime.GOARCH, time.Now().Format("2006-01-02 15:04:05"), p.o.Profile)
+	if p.clip && p.width > len("netcheck")+1 && len([]rune(rest))+len("netcheck") > p.width {
+		rest = string([]rune(rest)[:p.width-len("netcheck")-1]) + "…"
+	}
+	fmt.Fprintln(p.w, p.c("1", "netcheck")+rest)
 	if p.o.V >= 2 {
 		var implicit []string
 		for _, ph := range phaseOrder {
@@ -159,6 +164,12 @@ func (p *printer) row(x Result) {
 	}
 	sec := p.c(secCode, fmt.Sprintf("%-5s", strings.ToUpper(x.Section)))
 	det := termSafe(x.Detail)
+	if p.clip && p.width > 0 { // never wrap: clip the detail to what is left of the line
+		head := visibleLen(fmt.Sprintf("%s %-5s %s %8s  ", "x", "", name, ms))
+		if room := p.width - head; room > 1 && len([]rune(det)) > room {
+			det = string([]rune(det)[:room-1]) + "…"
+		}
+	}
 	if x.Status == Fail {
 		det = p.c("31", det)
 	} else if x.Status == Info || x.Status == Skip {

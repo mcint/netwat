@@ -111,6 +111,10 @@ func cli(args []string) int {
 		fmt.Printf("netcheck %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 		return 0
 	case "help":
+		if len(args) > 0 && (args[0] == "select" || args[0] == "selection" || args[0] == "examples") {
+			helpSelect(os.Stdout)
+			return 0
+		}
 		usage(os.Stdout)
 		return 0
 	}
@@ -172,6 +176,7 @@ phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
 commands
   (none)     every phase, profile quick
   check      every phase (or check PHASES), profile all — the long run
+  help select  selection grammar with worked examples (shell-safe first)
   history    summarize logged runs (-n N, -by-net)
   history diff [A] [B]   rows + raw command output that changed (default: last two runs)
   oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
@@ -189,6 +194,7 @@ flags
   -4                   skip IPv6
   -json                JSON lines, then a summary record
   -explain             print each row's deeper command on its own line
+  -q, -[no-]quiet      hide the # command hints (NETCHECK_QUIET, "quiet": true); -hints still wins
   -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
                        each also settable in ~/.config/netcheck/config.json and NETCHECK_<KEY>
                        precedence: built-in < config < env < flag
@@ -221,13 +227,14 @@ func runCheck(cmd string, args []string) int {
 	fs.Var(&names, "name", "")
 	fs.Var(&servers, "server", "")
 	// layered settings: --key / --no-key for switches, --key=VAL for strings
-	for _, k := range []string{"log", "hints", "color", "escalate"} {
+	for _, k := range []string{"log", "hints", "color", "escalate", "quiet"} {
 		fs.Bool(k, false, "")
 		fs.Bool("no-"+k, false, "")
 	}
 	for _, k := range []string{"profile", "order", "focus", "iface"} {
 		fs.String(k, "", "")
 	}
+	fs.Bool("q", false, "")   // --quiet
 	fs.String("p", "", "")    // --profile
 	fs.String("i", "", "")    // --iface
 	fs.Bool("a", false, "")   // --all  = --profile=all
@@ -278,9 +285,12 @@ func runCheck(cmd string, args []string) int {
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch k := f.Name; k {
-		case "log", "hints", "color", "escalate":
+		case "log", "hints", "color", "escalate", "quiet", "q":
+			if k == "q" {
+				k = "quiet"
+			}
 			set.SetFlag(k, "on")
-		case "no-log", "no-hints", "no-color", "no-escalate":
+		case "no-log", "no-hints", "no-color", "no-escalate", "no-quiet":
 			set.SetFlag(strings.TrimPrefix(k, "no-"), "off")
 		case "profile", "order", "focus", "iface":
 			set.SetFlag(k, f.Value.String())
@@ -334,7 +344,7 @@ func runCheck(cmd string, args []string) int {
 
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")
-	o.Hints, _ = set.Bool("hints")
+	o.Hints = effectiveHints(set)
 	o.Escalate, _ = set.Bool("escalate")
 	o.Focus = map[string]bool{}
 	if f, _ := set.Str("focus"); f != "" {
