@@ -30,12 +30,14 @@ The parser fixtures are hand-written. Real macOS captures go in `testdata/`, wit
 3. **Narrow first.** Any fix is dry-run by default and carries a blast tag B0–B6 (handoff §4.2). Probes have a footprint too: be gentle with LAN DNS.
 4. **Spec → test → code.** A user-visible change edits `docs/specs/cli.md` in the same commit or an earlier one. Parser changes ship with fixtures.
 5. **Commits:** Conventional with a scope (`feat(dns,print): …`), small, each passing vet and test.
-6. **Versioning:** bump `baseVersion` in `version.go` with every landed change, at least the patch. Builds append `+<rev>[.dirty]` automatically. `-ldflags "-X main.devN=$(git rev-list --count HEAD)"` adds `.devN`.
+6. **Grammar and symmetry:** run the symmetry checklist (`docs/research/2026-12-10-cli-meta-structure.md` §5) on every new word or flag: does it have a dual, a negation, a canonical spelling, a single axis, provenance, an explicit empty outcome? Selection syntax follows `docs/research/2026-12-10-urn-scoping.md`: one sigil per edge kind, and shell-safe common paths.
+7. **Versioning:** bump `baseVersion` in `version.go` with every landed change, at least the patch. Builds append `+<rev>[.dirty]` automatically. `-ldflags "-X main.devN=$(git rev-list --count HEAD)"` adds `.devN`.
 
 ## VCS
 
 The repo is jj colocated with git. Use `jj commit <paths> -m …` to land well-scoped changes. There is no remote yet.
 
+- **jj vs git norms:** `docs/refs/jj-vs-git.md`. Bookmarks don't auto-advance; move `main` with `jj bookmark set main -r @-`.
 - **Private intent** lives in `.intent/` (excluded via `.git/info/exclude`, never tracked or pushed). Read it for context. Don't copy its content into tracked files.
 
 ## Collaboration
