@@ -72,27 +72,43 @@ Phases run in this order: `reach,dns,pub,net,wifi,arp`.
 
 The remaining positionals are names to resolve (`netcheck dns github.com`). `--phases=TOKEN` is the flag form.
 
-**Probe filters:** `PHASES:FILTER[:FILTER…]` narrows what runs inside the selected phases. A leading `:` with no phases (`:quad9`) applies the filter to every phase. Each comma-separated part carries its own filters: `reach:4,dns:cf`.
+**Probe filters:** a selection part reads left to right, and each step narrows the scope of everything after it, as in a URN. Commas separate parts, and `+` ends a part.
 
-| filter word | dimension | matches |
+```
+selection = part *( "," part )
+part      = [ phases ] [ "(" param *( "," param ) ")" ] *( ":" facet ) [ "+" ]
+phases    = phase | phase ".." | ".." phase | phase ".." phase | ".."
+facet     = word | "(" word *( "," word ) ")"      ; alternatives within ONE dimension
+```
+
+| facet word | dimension | matches |
 |---|---|---|
 | `quad9` `q9`, `cloudflare` `cf`, `google`, `opendns`, `ipify`, a captive endpoint name (`apple`, `firefox`, …) | provider | a target's or method's label |
-| `4` `v4`, `6` `v6` | family | the row's family |
+| `v4`, `v6` (aliases `4`, `6`) | family | the row's family |
 | `gw` `gateway`, `internet`, `system` `sys`, `public`, `lan`, `tailnet` `ts`, `stub`, `os`, `custom` | class | the row's class |
 | `tcp`, `icmp`, `captive`, `lookup`, `canary` | kind | the row's kind |
 | an IP address | target | runs the phase against that address only, even one outside the profile (`reach:9.9.9.10`, `dns:192.168.1.1`) |
 | a hostname (has a dot) | name | the name to resolve (`dns:github.com`). Same as a positional name |
 
-- **Combining:** words from different dimensions AND, and words from the same dimension OR. So `dns:cf:quad9:4` means Cloudflare or Quad9, over v4.
+- **Narrowing:** `:` narrows, so facets from different dimensions AND together: `dns:cf:v4` means Cloudflare over v4.
+- **One dimension once:** a dimension appears at most once per part. A second word of the same dimension is a usage error that suggests the alternative form: `dns:cf:quad9` gives "cf and quad9 are both providers; write dns:(cf,quad9)".
+- **Alternatives:** `( … )` holds alternatives within one dimension: `dns:(cf,quad9)`, `reach:(v4,v6)`. Mixing dimensions inside one group is a usage error.
+- **Phase parameters:** `phase( … )` directly after a single phase carries that phase's parameters. Today only `dns` takes them, as record types: `dns(A,AAAA,HTTPS)`, or `dns(HTTPS):cf`.
+  - Known types are A, AAAA, HTTPS, SVCB, TXT, MX, NS, CNAME, SOA and CAA, case-insensitive. The default is `(A,AAAA)`.
+  - Each type gets its own row per server. Through direct queries, every type is asked. The system path (getaddrinfo) resolves addresses only, so non-address types show there as a Skip: `system path resolves A/AAAA only`.
+  - Parameters on a range or list (`..dns(A)`) are a usage error.
+- **Family symmetry:** neither family is special in the syntax. Every place that takes `v4` takes `v6`, and every `4` has a `6`: `-4`/`-6` (mutually exclusive), `tcp4`/`tcp6` and `icmp4`/`icmp6` rows, `v4`/`v6` chips, and the `default v4`/`default v6` route rows.
 - **Where filters apply:** they decide what is *spawned*, not just what is printed. Implicit dependencies are never filtered.
 - **Errors:** an unknown word is a usage error (exit 3), and the message lists the known words.
 - **No match:** a filter that matches nothing in a selected phase gives that phase the "no checks ran" note (see Verdict).
-- **Leading `:`:** selects only the phases whose rows can carry the words. `:quad9` runs reach and dns; `:4` runs reach, dns, pub and arp; `:gw` runs reach and arp.
-- **Provider words add targets:** a provider word adds that provider's well-known targets for any family where the profile has none of them. So `dns:cf` under `quick` queries 1.1.1.1. `-4` still applies to targets pulled in this way, but not to explicit IPs.
-- **Missing dimension:** a probe that has no value in a filtered dimension doesn't match. `dns:4` drops the system lookup, and `reach:4` drops the captive probe.
+- **Leading `:`:** selects only the phases whose rows can carry the words. `:quad9` runs reach and dns; `:v4` runs reach, dns, pub and arp; `:gw` runs reach and arp.
+- **Provider words add targets:** a provider word adds that provider's well-known targets for any family where the profile has none of them. So `dns:cf` under `quick` queries 1.1.1.1. `-4`/`-6` still apply to targets pulled in this way, but not to explicit IPs.
+- **Missing dimension:** a probe that has no value in a filtered dimension doesn't match. `dns:v4` drops the system lookup, and `reach:v4` drops the captive probe.
 - **IP overrides in dns:** an override keeps the class of a resolver it matches (lan, tailnet, stub, os). Otherwise it is `public` when it's well known, else `custom`.
-- **IPv6 words:** bracket them to separate them from following words (`dns:[2620:fe::fe]:4`).
+- **IPv6 literals:** bracket them to separate them from following words (`dns:[2620:fe::fe]:v4`).
 - **Empty words:** an empty word inside a token (`dns::cf`) is a usage error. A trailing `:` is ignored.
+
+Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right scoping in identifiers) and `docs/research/2026-12-10-cli-meta-structure.md` (the selection, refinement, alternation and layering algebra).
 
 **Bare names:** `netcheck github.com` (a dotted name or an IP as the first word) runs the default check with that name, unless a `netcheck-github.com` plugin exists.
 
@@ -134,7 +150,7 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Keys:** all optional. Without `extends`, a profile starts empty. A config profile named `quick` or `all` that extends the same name extends the built-in.
 - **Entries:** `[label=]ip`. They are appended to the base and deduped by IP. The family comes from the address. A well-known IP without a label gets its provider's name.
 - **Usage errors (exit 3):** an unknown name, an unknown key, a bad IP, or an `extends` cycle.
-- **`-4`** is applied once, when the profile is resolved.
+- **`-4` / `-6`** (only that family; they are mutually exclusive) are applied once, when the profile is resolved.
 
 **Interfaces:** rows cover the default-route interface(s), any other interface carrying a default route, the tailnet `utun`, and `en0` if it's up. `-v` shows every interface. `-i, --iface LIST` overrides both (globs via `path.Match`).
 
@@ -172,6 +188,7 @@ The remaining positionals are names to resolve (`netcheck dns github.com`). `--p
 - **Nothing ran is never "all good":**
   - With zero result rows, the verdict is a yellow `nothing ran — no checks selected or configured`, and the exit code is 1.
   - A selected phase that emitted no rows (because of a filter, or because it isn't built for this OS) adds the note `<phase>: no checks ran`, also exit 1.
+- **Severity is symmetric across families:** a family with no route is a Skip. Only when *no* family has a route is that a Fail (`no default route`). The same rule applies to the `default v4` / `default v6` rows in `net`, which are always both shown.
 - **No route is not broken:**
   - A probe whose family has no route (`no route to host`, `network is unreachable`) is a Skip: `no IPv6 route`, dim, not red.
   - A family whose rows are all skipped shows its chip as `–`.
@@ -229,6 +246,8 @@ Contrast (Selection): the methods are DNS-based, a single UDP query each with no
 - **Wire code:** queries use netcheck's own minimal DNS wire code (CHAOS TXT, A/AAAA, PTR).
 
 ### `arp`: gateway identity
+
+Contrast (Selection): the default (`quick`) run is local-only and instant. It reads the ARP/NDP tables and the on-disk OUI database, but skips the gateway name lookups (PTR and mDNS), each of which can wait the whole cap when nothing answers. The name lookups run under profile `all` (`check`) and with `-v`. In `quick`, the gateway row's hint is `netcheck arp -v`.
 
 Contrast (Selection): the gateway's **self-advertised name** comes from the first source that answers within the cap:
 - PTR via the LAN resolver
