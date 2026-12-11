@@ -42,7 +42,8 @@ type Result struct {
 	Status  Status  `json:"status"`
 	MS      float64 `json:"ms,omitempty"`
 	Detail  string  `json:"detail,omitempty"`
-	Cmd     string  `json:"cmd,omitempty"` // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
+	Cmd     string  `json:"cmd,omitempty"`   // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
+	QType   string  `json:"qtype,omitempty"` // dns: the record type asked, when dns(…) named types (also the last word of Name)
 
 	Provider string `json:"-"` // the probe's provider word, for the defensive row filter (select.go)
 }
@@ -61,6 +62,7 @@ type Opts struct {
 	Explain  bool
 	Names    []string
 	Servers  []string
+	Types    []string        // dns record types from dns(…); empty: one combined A+AAAA lookup per server
 	Phases   []string        // selected, canonical order
 	Sel      *Selection      // parsed selection token: per-phase filters, escalating parts
 	Escalate bool            // the escalate setting: '+' on every part
@@ -159,11 +161,13 @@ phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
   dns            one phase            reach,dns     a list
   ..pub          up to and including  net..         from, onward
   dns..net       a range              info          alias for net
-  PHASES:F[:F…]  filter what runs     :quad9        a filter on every phase it fits
-  reach:4,dns:cf per-part filters     dns:9.9.9.10  an IP overrides the targets
+  PHASES:F[:F…]  ':' narrows          :quad9        a filter on every phase it fits
+  dns:(cf,q9)    alternatives         reach:v4,dns:cf  per-part filters
+  dns(HTTPS,TXT) record types         dns:9.9.9.10  an IP overrides the targets
   dns:github.com a name to resolve    dns+          on failure, rerun earlier phases
-  filters: quad9 q9 cloudflare cf google opendns ipify <captive name> · 4 v4 6 v6 ·
+  filters: quad9 q9 cloudflare cf google opendns ipify <captive name> · v4 v6 ·
            gw internet sys public lan ts stub os custom · tcp icmp captive lookup canary
+  types:   A AAAA HTTPS SVCB TXT MX NS CNAME SOA CAA (default: one A+AAAA lookup)
 
 commands
   (none)     every phase, profile quick
@@ -303,7 +307,7 @@ func runCheck(cmd string, args []string) int {
 		}
 		o.Sel = sel
 	}
-	o.Phases = o.Sel.Phases
+	o.Phases, o.Types = o.Sel.Phases, o.Sel.Types
 	o.Sections = map[string]bool{}
 	for _, p := range o.Phases {
 		o.Sections[p] = true

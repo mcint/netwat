@@ -39,6 +39,7 @@ type probeSpec struct {
 	server  string    // dns: "" = the OS path
 	network string    // dns: udp | tcp
 	qname   string    // dns
+	qtype   string    // dns: a record type from dns(…); "" = the combined A+AAAA lookup
 }
 
 func famOf(ip string) string {
@@ -226,6 +227,26 @@ func dnsSpec(class, label, server, network, qname string, canary bool) probeSpec
 		phase: "dns", label: label, server: server, network: network, qname: qname}
 }
 
+// typed expands each lookup into one spec per record type when dns(…) named
+// types; canaries stay a single address query.
+func typed(o *Opts, specs []probeSpec) []probeSpec {
+	if len(o.Types) == 0 {
+		return specs
+	}
+	var out []probeSpec
+	for _, s := range specs {
+		if s.phase != "dns" || s.kind != "lookup" {
+			out = append(out, s)
+			continue
+		}
+		for _, t := range o.Types {
+			s.qtype = t
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func dnsBasePlan(o *Opts) []probeSpec {
 	var all []probeSpec
 	for _, n := range o.Names {
@@ -244,7 +265,7 @@ func dnsBasePlan(o *Opts) []probeSpec {
 	for _, s := range o.Servers {
 		all = append(all, dnsSpec("custom", "custom", s, "udp", o.Names[0], false))
 	}
-	return wanted(o, all)
+	return typed(o, wanted(o, all))
 }
 
 func (r *Runner) dnsBase(ctx context.Context) {
@@ -314,7 +335,7 @@ func dependentPlan(o *Opts, ni *NetInfo) []probeSpec {
 			}
 		}
 	}
-	return wanted(o, all)
+	return typed(o, wanted(o, all))
 }
 
 // dependent spawns the probes that need NetInfo.
@@ -368,9 +389,12 @@ func (r *Runner) lookup(ctx context.Context, s probeSpec) {
 			tgt += "/tcp"
 		}
 	}
-	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Name: label, Provider: s.provider}
+	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Name: label, Provider: s.provider, QType: s.qtype}
 	if server != "" {
 		x.Name = label + " " + tgt
+	}
+	if s.qtype != "" {
+		x.Name += " " + s.qtype
 	}
 	if canary {
 		x.Kind = "canary"
@@ -378,6 +402,10 @@ func (r *Runner) lookup(ctx context.Context, s probeSpec) {
 	x.Cmd = hintFor(runtime.GOOS, x, name)
 	cctx, cancel := context.WithTimeout(ctx, r.o.Timeout)
 	defer cancel()
+	if s.qtype != "" {
+		r.emit(r.lookupTyped(cctx, x, server, network, name, s.qtype))
+		return
+	}
 	t0 := time.Now()
 	ips, err := res.LookupNetIP(cctx, "ip", q)
 	x.MS = ms(time.Since(t0))
@@ -409,6 +437,74 @@ func (r *Runner) lookup(ctx context.Context, s probeSpec) {
 		x.MS = 0
 	}
 	r.emit(x)
+}
+
+// lookupTyped fills row x for one record type. A direct server is asked over
+// the wire (dnswire.go); the system path (getaddrinfo) answers A and AAAA
+// only, so other types are a Skip there.
+func (r *Runner) lookupTyped(ctx context.Context, x Result, server, network, name, qtype string) Result {
+	t0 := time.Now()
+	if server == "" {
+		fam := map[string]string{"A": "ip4", "AAAA": "ip6"}[qtype]
+		if fam == "" {
+			x.Status, x.Detail = Skip, "system path resolves A/AAAA only"
+			return x
+		}
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, fam, name)
+		x.MS = ms(time.Since(t0))
+		var de *net.DNSError
+		switch {
+		case err == nil:
+			x.Status, x.Detail = OK, name+" → "+ipSummary(ips)
+		case ctx.Err() != nil || (errors.As(err, &de) && de.IsTimeout):
+			x.Status, x.Detail = Fail, name+"  timeout"
+		case errors.As(err, &de) && de.IsNotFound:
+			// getaddrinfo can't tell NXDOMAIN from "no record of this family":
+			// if the name has any address, it is the latter.
+			if _, e := net.DefaultResolver.LookupNetIP(ctx, "ip", name); e == nil {
+				x.Status, x.Detail = OK, name+" → no "+qtype+" record"
+			} else {
+				x.Status, x.Detail = Fail, name+"  NXDOMAIN"
+			}
+		default:
+			x.Status, x.Detail = Fail, name+"  "+shortErr(ctx, err)
+		}
+	} else {
+		code, _, _ := rrType(qtype)
+		m, err := dnsQuery(ctx, network, server, name, code)
+		x.MS = ms(time.Since(t0))
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		x.Status, x.Detail = typedOutcome(name, qtype, m, err)
+	}
+	if x.Status == OK && x.MS > slowDNS {
+		x.Status, x.Detail = Warn, x.Detail+"  (slow)"
+	}
+	if x.Status == Fail || x.Status == Skip {
+		x.MS = 0
+	}
+	return x
+}
+
+// typedOutcome judges a direct typed query: an answer summarises; NOERROR
+// without a record of the type is OK; NXDOMAIN and other rcodes fail.
+func typedOutcome(name, qtype string, m *dnsMsg, err error) (Status, string) {
+	switch {
+	case noRoute(err):
+		return Skip, name + "  no IPv6 route"
+	case err != nil && m != nil && m.TC:
+		return Fail, name + "  truncated, TCP " + shortErr(context.Background(), err)
+	case err != nil:
+		return Fail, name + "  " + shortErr(context.Background(), err)
+	case m.RCode != 0:
+		return Fail, name + "  " + rcodeName(m.RCode)
+	}
+	code, _, _ := rrType(qtype)
+	if s := m.summary(code); s != "" {
+		return OK, name + " → " + s
+	}
+	return OK, name + " → no " + qtype + " record"
 }
 
 func ipSummary(ips []netip.Addr) string {

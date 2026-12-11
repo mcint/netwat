@@ -5,7 +5,11 @@ import (
 	"testing"
 )
 
-// The selection grammar: PART[,PART…], PART = [PHASESEL][:WORD…][+].
+// The selection grammar (docs/specs/cli.md § Probe filters):
+//
+//	part = [phases] ["(" param,… ")"] *(":" facet) ["+"]
+//	facet = word | "(" word,… ")"
+//
 // want is the Selection's String(), "!" for a usage error, "-" for not a
 // selection token (a name).
 func TestParseSelection(t *testing.T) {
@@ -16,21 +20,39 @@ func TestParseSelection(t *testing.T) {
 		{"..pub", "reach dns pub"},
 		{"net..", "net wifi arp"},
 		{"info", "net"},
-		// filters per part, per phase
-		{"..dns:4", "reach:4 dns:4"},
-		{"reach:4,dns:cf", "reach:4 dns:cloudflare"},
-		{"dns:cf:quad9:4", "dns:cloudflare:quad9:4"},
-		{"dns:CF:Q9:V4", "dns:cloudflare:quad9:4"}, // case-insensitive
-		{"dns:sys:ts", "dns:system:tailnet"},
+		// filters per part, per phase; ':' narrows (AND across dimensions)
+		{"..dns:4", "reach:v4 dns:v4"},
+		{"reach:4,dns:cf", "reach:v4 dns:cloudflare"},
+		{"dns:cf:v4", "dns:cloudflare:v4"},
 		{"reach:captive:firefox", "reach:firefox:captive"},
 		{"arp:gw", "arp:gateway"},
+		// '( … )' holds alternatives within one dimension
+		{"dns:(cf,quad9):v4", "dns:(cloudflare,quad9):v4"},
+		{"dns:(CF,Q9):V4", "dns:(cloudflare,quad9):v4"}, // case-insensitive
+		{"dns:(sys,ts)", "dns:(system,tailnet)"},
+		{"reach:(v4,v6)", "reach:(v4,v6)"},
+		{"reach:(4,6):tcp", "reach:(v4,v6):tcp"},
+		{"dns:(cf)", "dns:cloudflare"},
+		{"dns:(9.9.9.9,2620:fe::fe)", "dns:(9.9.9.9,[2620:fe::fe])"},
+		{"dns:([2620:fe::fe],9.9.9.9):v6", "dns:v6:([2620:fe::fe],9.9.9.9)"},
+		{":(cf,quad9)", "reach:(cloudflare,quad9) dns:(cloudflare,quad9) pub:(cloudflare,quad9)"},
+		// phase parameters: dns record types
+		{"dns(HTTPS)", "dns(HTTPS)"},
+		{"dns(https,Txt)", "dns(HTTPS,TXT)"},
+		{"dns(HTTPS):cf", "dns(HTTPS):cloudflare"},
+		{"dns(A,AAAA,HTTPS,SVCB,TXT,MX,NS,CNAME,SOA,CAA)", "dns(A,AAAA,HTTPS,SVCB,TXT,MX,NS,CNAME,SOA,CAA)"},
+		{"dns(A,a)", "dns(A)"},
+		{"dns(A,AAAA),reach", "reach dns(A,AAAA)"}, // the top-level comma respects parentheses
+		{"reach,dns(TXT):(cf,quad9):v4+", "reach dns(TXT):(cloudflare,quad9):v4 +dns"},
+		{"dns(MX),dns(TXT):cf", "dns(MX,TXT)"}, // types: the union over dns parts; the unfiltered part wins
 		// the same phase in several parts: OR; an unfiltered part wins
-		{"reach:4,reach:cf", "reach:4|cloudflare"},
+		{"reach:4,reach:cf", "reach:v4|cloudflare"},
 		{"reach:4,..dns", "reach dns"},
 		{"dns,:cf", "reach:cloudflare dns pub:cloudflare"},
 		// a leading ':' means every phase the words can apply to
 		{":quad9", "reach:quad9 dns:quad9"},
-		{":4", "reach:4 dns:4 pub:4 arp:4"},
+		{":4", "reach:v4 dns:v4 pub:v4 arp:v4"},
+		{":v6", "reach:v6 dns:v6 pub:v6 arp:v6"},
 		{":gw", "reach:gateway arp:gateway"},
 		{":tcp", "reach:tcp"},
 		{":ipify", "pub:ipify"},
@@ -40,17 +62,20 @@ func TestParseSelection(t *testing.T) {
 		{"reach:9.9.9.10", "reach:9.9.9.10"},
 		{"dns:192.168.1.1", "dns:192.168.1.1"},
 		{"dns:2620:fe::fe", "dns:[2620:fe::fe]"},
-		{"dns:[2620:fe::fe]:4", "dns:4:[2620:fe::fe]"},
+		{"dns:[2620:fe::fe]:4", "dns:v4:[2620:fe::fe]"},
 		{"dns:2620:fe::fe:4", "dns:[2620:fe::fe:4]"}, // greedy: brackets disambiguate
 		{"reach:::1", "reach:[::1]"},
 		{"dns:github.com", "dns name=github.com"},
 		{":github.com", "dns name=github.com"},
 		{"dns:cf:github.com", "dns:cloudflare name=github.com"},
+		{"dns:(github.com,example.org)", "dns name=github.com,example.org"},
 		{"dns:", "dns"},
+		{"dns:cf:", "dns:cloudflare"}, // a trailing ':' is ignored
 		// escalation
 		{"dns+", "dns +dns"},
+		{"dns(A)+", "dns(A) +dns"},
 		{"arp:gw+", "arp:gateway +arp"},
-		{"reach:4,dns+", "reach:4 dns +dns"},
+		{"reach:4,dns+", "reach:v4 dns +dns"},
 		{"..dns+", "reach dns +reach"},
 		// usage errors: phase-shaped but invalid
 		{"dns:bogus", "!"},
@@ -58,6 +83,37 @@ func TestParseSelection(t *testing.T) {
 		{"dns::cf", "!"},
 		{"net..dns:4", "!"},
 		{"dns:[2620:fe::fe", "!"},
+		// one dimension once per part
+		{"dns:cf:quad9", "!"},
+		{"dns:CF:Q9:V4", "!"},
+		{"dns:sys:ts", "!"},
+		{"reach:4:6", "!"},
+		{"reach:v4:4", "!"},
+		{"dns:9.9.9.9:1.1.1.1", "!"},
+		{"dns:github.com:example.org", "!"},
+		{"dns:(cf,quad9):google", "!"},
+		// groups: one dimension, no empty words, closed
+		{"dns:(cf,v4)", "!"},
+		{":(cf,v4)", "!"},
+		{"dns:(cf,9.9.9.9)", "!"},
+		{"dns:()", "!"},
+		{"dns:(cf,)", "!"},
+		{"dns:(cf", "!"},
+		{"dns:(bogus,cf)", "!"},
+		// parameters: only directly after one phase that takes them
+		{"..dns(A)", "!"},
+		{"dns..(A)", "!"},
+		{"reach..dns(A)", "!"},
+		{"(A)", "!"},
+		{"(A):cf", "!"},
+		{"reach(A)", "!"},
+		{"dns(BOGUS)", "!"},
+		{"dns()", "!"},
+		{"dns(A,)", "!"},
+		{"dns(A", "!"},
+		{"dns(A)x", "!"},
+		{"dns(A)(MX)", "!"},
+		{"dns:cf(A)", "!"},
 		// not selection tokens: names
 		{"github.com", "-"},
 		{"example", "-"},
@@ -100,6 +156,63 @@ func TestParseSelectionUnknownWordListsKnown(t *testing.T) {
 	for _, w := range []string{`"bogus"`, "quad9", "cf", "firefox", "v6", "tailnet", "canary", "IP", "hostname"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("error %q should mention %s", err, w)
+		}
+	}
+}
+
+// Usage errors name the words at fault and suggest the form that works.
+func TestParseSelectionErrorText(t *testing.T) {
+	cases := []struct{ tok, want string }{
+		{"dns:cf:quad9", "cf and quad9 are both providers; write dns:(cf,quad9)"},
+		{"dns:cf:v4:quad9", "cf and quad9 are both providers; write dns:(cf,quad9):v4"},
+		{"dns(HTTPS):cf:quad9+", "cf and quad9 are both providers; write dns(HTTPS):(cf,quad9)+"},
+		{"reach:(cf,q9):google", "(cf,q9) and google are both providers; write reach:(cf,q9,google)"},
+		{"reach:4:6", "4 and 6 are both families; write reach:(4,6)"},
+		{"dns:sys:ts", "sys and ts are both classes; write dns:(sys,ts)"},
+		{"reach:tcp:icmp", "tcp and icmp are both kinds; write reach:(tcp,icmp)"},
+		{"dns:9.9.9.9:1.1.1.1", "9.9.9.9 and 1.1.1.1 are both targets; write dns:(9.9.9.9,1.1.1.1)"},
+		{":(cf,v4)", "(cf,v4) mixes a provider and a family"},
+		{"dns:(cf,9.9.9.9)", "(cf,9.9.9.9) mixes a provider and a target"},
+		{"..dns(A)", "parameters go directly after a single phase, not ..dns"},
+		{"(A):cf", "parameters go directly after a single phase"},
+		{"reach(A)", "reach takes no parameters"},
+		{"dns(BOGUS)", `unknown record type "BOGUS" (known — A AAAA HTTPS SVCB TXT MX NS CNAME SOA CAA)`},
+		{"dns(A", "unclosed '('"},
+		{"dns:(cf", "unclosed '('"},
+		{"dns(A)x", `unexpected "x" after dns(A)`},
+	}
+	for _, c := range cases {
+		_, ok, err := parseSelection(c.tok)
+		if !ok || err == nil {
+			t.Errorf("%q: want a usage error, got ok=%v err=%v", c.tok, ok, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q:\n got %q\nwant it to contain %q", c.tok, err, c.want)
+		}
+	}
+}
+
+// The family words are v4 and v6; 4 and 6 are aliases, listed as such.
+func TestKnownWordsFamily(t *testing.T) {
+	if k := knownWords(); !strings.Contains(k, "family: v4 v6 (aliases 4 6)") {
+		t.Errorf("known words: %s", k)
+	}
+}
+
+func TestParseSelectionTypes(t *testing.T) {
+	for _, c := range []struct{ tok, want string }{
+		{"dns", ""},
+		{"reach,dns", ""},
+		{"dns(https,A)", "HTTPS A"},
+		{"dns(TXT):cf,dns(MX,txt)", "TXT MX"},
+	} {
+		sel, _, err := parseSelection(c.tok)
+		if err != nil {
+			t.Fatalf("%q: %v", c.tok, err)
+		}
+		if got := strings.Join(sel.Types, " "); got != c.want {
+			t.Errorf("%q: types %q, want %q", c.tok, got, c.want)
 		}
 	}
 }

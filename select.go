@@ -3,15 +3,19 @@ package main
 // The selection token (docs/specs/cli.md § Selection, Probe filters and
 // Escalation):
 //
-//	TOKEN = PART[,PART…]
-//	PART  = [PHASESEL][:WORD…][+]
+//	selection = part *( "," part )                  ; ',' outside ( ) only
+//	part      = [ phases ] [ "(" param *( "," param ) ")" ] *( ":" facet ) [ "+" ]
+//	facet     = word | "(" word *( "," word ) ")"   ; alternatives within ONE dimension
 //
-// PHASESEL is a phase or a range (phase.go); empty with a ':' means every
-// phase the words can apply to. A WORD is a provider, family, class or kind
+// phases is a phase or a range (phase.go); empty with a ':' means every phase
+// the words can apply to. Parameters follow a single phase only; today only
+// dns takes them, as record types. A word is a provider, family, class or kind
 // (filterWords), an IP (a target that overrides the profile's), or a hostname
-// (a name to resolve). Words AND across dimensions and OR within one; a phase
-// named by several parts ORs their filters. IPv6 words are matched greedily
-// across ':'; brackets disambiguate ("dns:[2620:fe::fe]:4").
+// (a name to resolve). ':' narrows: facets AND across dimensions, and each
+// dimension appears once per part (a second word is a usage error suggesting
+// the group form); a group ORs within its dimension. A phase named by several
+// parts ORs their filters. IPv6 words are matched greedily across ':';
+// brackets disambiguate ("dns:[2620:fe::fe]:v4").
 
 import (
 	"fmt"
@@ -45,16 +49,30 @@ func init() {
 
 var dimOrder = []string{"provider", "fam", "class", "kind"}
 
-// knownWords lists the filter words by dimension, for usage errors.
+// dimNoun: a dimension as error messages name it, singular and plural.
+var dimNoun = map[string][2]string{
+	"provider": {"provider", "providers"}, "fam": {"family", "families"}, "class": {"class", "classes"},
+	"kind": {"kind", "kinds"}, "target": {"target", "targets"}, "name": {"name", "names"},
+}
+
+// knownWords lists the filter words by dimension, for usage errors. The
+// family is spelled v4/v6; 4 and 6 are listed as aliases.
 func knownWords() string {
 	by := map[string][]string{}
 	for w, dv := range filterWords {
+		if dv[0] == "fam" && !strings.HasPrefix(w, "v") {
+			continue
+		}
 		by[dv[0]] = append(by[dv[0]], w)
 	}
 	var parts []string
 	for _, d := range dimOrder {
 		sort.Strings(by[d])
-		parts = append(parts, d+": "+strings.Join(by[d], " "))
+		s := dimNoun[d][0] + ": " + strings.Join(by[d], " ")
+		if d == "fam" {
+			s += " (aliases 4 6)"
+		}
+		parts = append(parts, s)
 	}
 	return strings.Join(parts, "; ") + "; target: an IP; name: a hostname"
 }
@@ -97,73 +115,128 @@ func (f Filter) dim(d string) dimSet {
 
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)+\.?$`)
 
+// classify names a word's dimension (provider, fam, class, kind, target or
+// name) and its canonical value, or errors when the word is unknown.
+func classify(w string) (dim, val string, err error) {
+	if dv, ok := filterWords[strings.ToLower(w)]; ok {
+		return dv[0], dv[1], nil
+	}
+	if a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(w, "["), "]")); err == nil {
+		return "target", a.Unmap().String(), nil
+	}
+	if strings.Contains(w, ".") && hostRe.MatchString(w) {
+		return "name", w, nil
+	}
+	return "", "", fmt.Errorf("unknown filter word %q (known — %s)", w, knownWords())
+}
+
 // add classifies one word into the filter. It returns the word as a name
 // when it is a hostname (names are not filters), or an error when unknown.
 func (f *Filter) add(w string) (name string, err error) {
-	if dv, ok := filterWords[strings.ToLower(w)]; ok {
-		set := map[string]*dimSet{"provider": &f.Provider, "fam": &f.Fam, "class": &f.Class, "kind": &f.Kind}[dv[0]]
+	dim, val, err := classify(w)
+	if err != nil {
+		return "", err
+	}
+	f.put(dim, val)
+	if dim == "name" {
+		return val, nil
+	}
+	return "", nil
+}
+
+func (f *Filter) put(dim, val string) {
+	switch dim {
+	case "name":
+	case "target":
+		for _, t := range f.Targets {
+			if t == val {
+				return
+			}
+		}
+		f.Targets = append(f.Targets, val)
+	default:
+		set := map[string]*dimSet{"provider": &f.Provider, "fam": &f.Fam, "class": &f.Class, "kind": &f.Kind}[dim]
 		if *set == nil {
 			*set = dimSet{}
 		}
-		(*set)[dv[1]] = true
-		return "", nil
+		(*set)[val] = true
 	}
-	if a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(w, "["), "]")); err == nil {
-		ip := a.Unmap().String()
-		for _, t := range f.Targets {
-			if t == ip {
-				return "", nil
-			}
-		}
-		f.Targets = append(f.Targets, ip)
-		return "", nil
-	}
-	if strings.Contains(w, ".") && hostRe.MatchString(w) {
-		return w, nil
-	}
-	return "", fmt.Errorf("unknown filter word %q (known — %s)", w, knownWords())
 }
 
+// String renders the filter in the grammar's own form: one facet per
+// dimension, a group "(a,b)" for alternatives, families as v4/v6.
 func (f Filter) String() string {
 	var ws []string
+	facet := func(vs []string) {
+		if len(vs) == 1 {
+			ws = append(ws, vs[0])
+		} else if len(vs) > 1 {
+			ws = append(ws, "("+strings.Join(vs, ",")+")")
+		}
+	}
 	for _, d := range dimOrder {
 		var vs []string
 		for v := range f.dim(d) {
+			if d == "fam" {
+				v = "v" + v
+			}
 			vs = append(vs, v)
 		}
 		sort.Strings(vs)
-		ws = append(ws, vs...)
+		facet(vs)
 	}
+	var ts []string
 	for _, t := range f.Targets {
 		if strings.Contains(t, ":") {
 			t = "[" + t + "]"
 		}
-		ws = append(ws, t)
+		ts = append(ts, t)
 	}
+	facet(ts)
 	return strings.Join(ws, ":")
 }
 
-// splitWords splits the words after PHASESEL on ':', rejoining the longest
-// run that parses as an IPv6 address, or a bracketed one.
+// splitTop splits s on sep where it is outside ( ) and [ ]. open is the
+// outermost bracket left unclosed, or 0.
+func splitTop(s string, sep byte) (parts []string, open byte) {
+	var stack []byte
+	last := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '(' || c == '[':
+			stack = append(stack, c)
+		case (c == ')' || c == ']') && len(stack) > 0:
+			stack = stack[:len(stack)-1]
+		case c == sep && len(stack) == 0:
+			parts = append(parts, s[last:i])
+			last = i + 1
+		}
+	}
+	parts = append(parts, s[last:])
+	if len(stack) > 0 {
+		open = stack[0]
+	}
+	return parts, open
+}
+
+// splitWords splits the facets after the phases on ':' outside brackets and
+// groups, rejoining the longest run of plain pieces that parses as an IPv6
+// address.
 func splitWords(s string) ([]string, error) {
-	raw := strings.Split(s, ":")
+	raw, open := splitTop(s, ':')
+	if open != 0 {
+		return nil, fmt.Errorf("unclosed '%c' in %q", open, s)
+	}
+	plain := func(p string) bool { return !strings.ContainsAny(p, "([") }
 	var out []string
 	for i := 0; i < len(raw); {
-		if strings.HasPrefix(raw[i], "[") {
-			j := i
-			for j < len(raw) && !strings.HasSuffix(raw[j], "]") {
-				j++
-			}
-			if j == len(raw) {
-				return nil, fmt.Errorf("unclosed '[' in %q", s)
-			}
-			out = append(out, strings.Join(raw[i:j+1], ":"))
-			i = j + 1
-			continue
-		}
 		next := i + 1
-		for j := len(raw); j > i+1; j-- {
-			if a, err := netip.ParseAddr(strings.Join(raw[i:j], ":")); err == nil && a.Is6() {
+		for j := len(raw); j > i+1 && plain(raw[i]); j-- {
+			ok := true
+			for _, p := range raw[i:j] {
+				ok = ok && plain(p)
+			}
+			if a, err := netip.ParseAddr(strings.Join(raw[i:j], ":")); ok && err == nil && a.Is6() {
 				next = j
 				break
 			}
@@ -172,6 +245,25 @@ func splitWords(s string) ([]string, error) {
 		i = next
 	}
 	return out, nil
+}
+
+// groupWords: a facet's alternatives, the words of "(a,b)" or the word itself.
+func groupWords(facet string) ([]string, error) {
+	inner, ok := strings.CutPrefix(facet, "(")
+	if !ok {
+		return []string{facet}, nil
+	}
+	inner, ok = strings.CutSuffix(inner, ")")
+	if !ok || strings.ContainsAny(inner, "()") {
+		return nil, fmt.Errorf("bad group %q: write (a,b), one dimension", facet)
+	}
+	ws := strings.Split(inner, ",")
+	for _, w := range ws {
+		if w == "" {
+			return nil, fmt.Errorf("empty word in group %q", facet)
+		}
+	}
+	return ws, nil
 }
 
 // phaseVocab: the values each phase's probes can carry, per dimension. A part
@@ -238,18 +330,22 @@ func admits(phase string, f Filter, names bool) bool {
 // Part: one comma-separated part of the token.
 type Part struct {
 	Phases   []string // canonical order
+	Params   []string // phase parameters; for dns, canonical record types
 	Filter   Filter
 	Names    []string
 	Escalate bool
 }
 
 // Selection: the parsed token. Filters holds, per phase, the OR of its parts'
-// filters; a phase absent from Filters runs unfiltered.
+// filters; a phase absent from Filters runs unfiltered. Types is the union of
+// the dns parts' record types, in the order given; empty means the default
+// combined A+AAAA lookup.
 type Selection struct {
 	Phases  []string
 	Parts   []Part
 	Filters map[string][]Filter
 	Names   []string
+	Types   []string
 }
 
 // allPhases: the default selection (no token): every phase, unfiltered.
@@ -269,45 +365,21 @@ func parseSelection(tok string) (sel *Selection, ok bool, err error) {
 	sel = &Selection{Filters: map[string][]Filter{}}
 	want, open := map[string]bool{}, map[string]bool{}
 	var perr error
-	for _, txt := range strings.Split(tok, ",") {
-		body, esc := strings.CutSuffix(txt, "+")
-		ps, rest, hasColon := strings.Cut(body, ":")
-		p := Part{Escalate: esc}
-		if ps == "" && !hasColon {
-			return nil, false, nil // "", "+", or an empty part
+	parts, _ := splitTop(tok, ',')
+	for _, txt := range parts {
+		p, isSel, e := parsePart(txt)
+		if !isSel {
+			return nil, false, nil // "", "+", an empty part, or not phase-shaped
 		}
-		if ps != "" {
-			phases, okp, e := parsePhases(ps)
-			if !okp {
-				return nil, false, nil
-			}
-			if e != nil && perr == nil {
-				perr = e
-			}
-			p.Phases = phases
+		if e != nil && perr == nil {
+			perr = e
 		}
-		if rest != "" {
-			words, e := splitWords(rest)
-			if e != nil && perr == nil {
-				perr = e
-			}
-			for _, w := range words {
-				if w == "" {
-					if perr == nil {
-						perr = fmt.Errorf("empty filter word in %q", txt)
-					}
-					continue
-				}
-				name, e := p.Filter.add(w)
-				if e != nil && perr == nil {
-					perr = e
-				}
-				if name != "" {
-					p.Names = append(p.Names, name)
-				}
+		for _, t := range p.Params {
+			if !contains(sel.Types, t) {
+				sel.Types = append(sel.Types, t)
 			}
 		}
-		if ps == "" {
+		if len(p.Phases) == 0 { // a leading ':'
 			for _, ph := range phaseOrder {
 				if admits(ph, p.Filter, len(p.Names) > 0) {
 					p.Phases = append(p.Phases, ph)
@@ -342,6 +414,127 @@ func parseSelection(tok string) (sel *Selection, ok bool, err error) {
 	return sel, true, nil
 }
 
+// parsePart parses one part: [phases][(params)][:facet…][+]. isSel=false
+// means it is not selection-shaped (the token is a name).
+func parsePart(txt string) (p Part, isSel bool, err error) {
+	body, esc := strings.CutSuffix(txt, "+")
+	p.Escalate = esc
+	head, tail := body, ""
+	if i := strings.IndexAny(body, ":("); i >= 0 {
+		head, tail = body[:i], body[i:]
+	}
+	if head == "" && tail == "" {
+		return p, false, nil
+	}
+	fail := func(e error) {
+		if err == nil {
+			err = e
+		}
+	}
+	if head != "" {
+		phases, okp, e := parsePhases(head)
+		if !okp {
+			return p, false, nil
+		}
+		if e != nil {
+			fail(e)
+		}
+		p.Phases = phases
+	}
+	lead := head // the text before the facets, for suggestions
+	if strings.HasPrefix(tail, "(") {
+		end := strings.IndexByte(tail, ')')
+		if end < 0 {
+			return p, true, fmt.Errorf("unclosed '(' in %q", txt)
+		}
+		params := tail[1:end]
+		lead, tail = head+tail[:end+1], tail[end+1:]
+		switch {
+		case head == "":
+			fail(fmt.Errorf("parameters go directly after a single phase: write dns%s", lead))
+		case strings.Contains(head, ".."):
+			fail(fmt.Errorf("parameters go directly after a single phase, not %s", head))
+		case p.Phases[0] != "dns":
+			fail(fmt.Errorf("%s takes no parameters (only dns does: record types)", p.Phases[0]))
+		default:
+			for _, t := range strings.Split(params, ",") {
+				_, canon, ok := rrType(t)
+				if !ok {
+					fail(fmt.Errorf("unknown record type %q (known — %s)", t, rrTypeNames()))
+					continue
+				}
+				if !contains(p.Params, canon) {
+					p.Params = append(p.Params, canon)
+				}
+			}
+		}
+	}
+	if tail != "" && !strings.HasPrefix(tail, ":") {
+		fail(fmt.Errorf("unexpected %q after %s in %q", tail, lead, txt))
+		return p, true, err
+	}
+	rest := strings.TrimPrefix(tail, ":")
+	if rest == "" {
+		return p, true, err
+	}
+	facets, e := splitWords(rest)
+	if e != nil {
+		fail(e)
+		return p, true, err
+	}
+	if facets[len(facets)-1] == "" { // a trailing ':' is ignored
+		facets = facets[:len(facets)-1]
+	}
+	used := map[string]int{} // dimension → index of the facet that set it
+	for j, fc := range facets {
+		if fc == "" {
+			fail(fmt.Errorf("empty filter word in %q", txt))
+			continue
+		}
+		ws, e := groupWords(fc)
+		if e != nil {
+			fail(e)
+			continue
+		}
+		dim, vals, bad := "", []string(nil), false
+		for _, w := range ws {
+			d, v, e := classify(w)
+			switch {
+			case e != nil:
+				fail(e)
+				bad = true
+			case dim != "" && d != dim:
+				fail(fmt.Errorf("%s mixes a %s and a %s; a group holds alternatives within one dimension", fc, dimNoun[dim][0], dimNoun[d][0]))
+				bad = true
+			}
+			dim, vals = d, append(vals, v)
+		}
+		if bad {
+			continue
+		}
+		if i, dup := used[dim]; dup {
+			prev, _ := groupWords(facets[i])
+			sugg := append([]string(nil), facets[:j]...)
+			sugg[i] = "(" + strings.Join(append(prev, ws...), ",") + ")"
+			sugg = append(sugg, facets[j+1:]...)
+			plus := ""
+			if esc {
+				plus = "+"
+			}
+			fail(fmt.Errorf("%s and %s are both %s; write %s:%s%s", facets[i], fc, dimNoun[dim][1], lead, strings.Join(sugg, ":"), plus))
+			continue
+		}
+		used[dim] = j
+		for _, v := range vals {
+			p.Filter.put(dim, v)
+			if dim == "name" {
+				p.Names = append(p.Names, v)
+			}
+		}
+	}
+	return p, true, err
+}
+
 // String renders the selection for -vv and tests: each phase with its
 // filters ('|' = OR), the names, and '+FIRST' per escalating part.
 func (s *Selection) String() string {
@@ -351,6 +544,9 @@ func (s *Selection) String() string {
 	var out []string
 	for _, ph := range s.Phases {
 		x := ph
+		if ph == "dns" && len(s.Types) > 0 {
+			x += "(" + strings.Join(s.Types, ",") + ")"
+		}
 		var fs []string
 		for _, f := range s.Filters[ph] {
 			fs = append(fs, f.String())

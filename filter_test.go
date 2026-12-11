@@ -20,7 +20,7 @@ func filterOpts(t *testing.T, tok string) *Opts {
 	}
 	o := &Opts{Sel: sel, Profile: "quick", Names: append([]string{"example.com"}, sel.Names...),
 		Prof: &Profile{Name: "quick", Reach: []target{quad9v4, quad9v6}, DNS: []target{quad9v4, quad9v6}, Captive: []string{"apple"}}}
-	o.Run = withDeps(sel.Phases)
+	o.Run, o.Types = withDeps(sel.Phases), sel.Types
 	return o
 }
 
@@ -39,6 +39,9 @@ func specList(ps []probeSpec) string {
 		}
 		if p.qname != "" && p.qname != "example.com" && p.kind == "lookup" {
 			s += " " + p.qname
+		}
+		if p.qtype != "" {
+			s += " " + p.qtype
 		}
 		out = append(out, s)
 	}
@@ -99,6 +102,12 @@ func TestDNSBasePlan(t *testing.T) {
 		{"dns:quad9:6", "lookup public quad9 2620:fe::fe"},
 		{"dns:github.com", "canary system; lookup public quad9 2620:fe::fe; lookup public quad9 9.9.9.9; lookup system; lookup system github.com"},
 		{"dns:192.0.2.1", ""}, // overrides are classified once net is known (dependentPlan)
+		// record types: one lookup per server per type; the canary stays one address query
+		{"dns(HTTPS)", "canary system; lookup public quad9 2620:fe::fe HTTPS; lookup public quad9 9.9.9.9 HTTPS; lookup system HTTPS"},
+		{"dns(A,AAAA)", "canary system; lookup public quad9 2620:fe::fe A; lookup public quad9 2620:fe::fe AAAA; lookup public quad9 9.9.9.9 A; lookup public quad9 9.9.9.9 AAAA; lookup system A; lookup system AAAA"},
+		{"dns(TXT,MX):cf:v4", "lookup public cloudflare 1.1.1.1 MX; lookup public cloudflare 1.1.1.1 TXT"},
+		{"dns(HTTPS):sys", "canary system; lookup system HTTPS"},
+		{"dns(CAA):sys:github.com", "canary system; lookup system CAA; lookup system github.com CAA"},
 	}
 	for _, c := range cases {
 		if got := specList(dnsBasePlan(filterOpts(t, c.tok))); got != c.want {
@@ -109,6 +118,11 @@ func TestDNSBasePlan(t *testing.T) {
 	o.TCP, o.Servers = true, []string{"192.0.2.53"}
 	if got, want := specList(dnsBasePlan(o)), "lookup custom 192.0.2.53; lookup public quad9 9.9.9.9; lookup public quad9 9.9.9.9/tcp"; got != want {
 		t.Errorf("dns:4 -tcp -server:\n got %s\nwant %s", got, want)
+	}
+	o = filterOpts(t, "dns(SOA):v4")
+	o.TCP, o.Servers = true, []string{"192.0.2.53"}
+	if got, want := specList(dnsBasePlan(o)), "lookup custom 192.0.2.53 SOA; lookup public quad9 9.9.9.9 SOA; lookup public quad9 9.9.9.9/tcp SOA"; got != want {
+		t.Errorf("dns(SOA):v4 -tcp -server:\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -121,13 +135,16 @@ func TestDependentPlan(t *testing.T) {
 		{"reach:cf", ""},
 		{"dns", "canary lan 192.168.1.1; lookup lan 192.168.1.1; lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
 		{"dns:lan", "canary lan 192.168.1.1; lookup lan 192.168.1.1"},
-		{"dns:ts:stub", "lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
+		{"dns:(ts,stub)", "lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
 		{"dns:lookup:4", "lookup lan 192.168.1.1; lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
 		// an override that is a known resolver keeps its class; others are custom or public
 		{"dns:192.168.1.1", "canary lan 192.168.1.1; lookup lan 192.168.1.1"},
 		{"dns:192.0.2.1", "lookup custom 192.0.2.1"},
 		{"dns:9.9.9.10", "lookup public quad9 9.9.9.10"},
 		{"dns:9.9.9.9", ""}, // in the profile: dnsBasePlan queries it as public
+		{"dns(TXT)", "canary lan 192.168.1.1; lookup lan 192.168.1.1 TXT; lookup stub 127.0.0.1 TXT; lookup tailnet 100.100.100.100 TXT"},
+		{"dns(NS,SOA):192.0.2.1", "lookup custom 192.0.2.1 NS; lookup custom 192.0.2.1 SOA"},
+		{"reach,dns(TXT):lan", "canary lan 192.168.1.1; icmp gateway 192.168.1.1; icmp gateway fe80::1; lookup lan 192.168.1.1 TXT"},
 	}
 	for _, c := range cases {
 		if got := specList(dependentPlan(filterOpts(t, c.tok), ni)); got != c.want {
