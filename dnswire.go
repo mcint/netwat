@@ -486,23 +486,9 @@ func exchange(ctx context.Context, network, addr, name string, qtype, qclass uin
 		return nil, err
 	}
 	if network == "tcp" {
-		if _, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...)); err != nil {
+		m, err := framedRoundTrip(c, q, id)
+		if err != nil {
 			return fail(err)
-		}
-		var l [2]byte
-		if _, err := io.ReadFull(c, l[:]); err != nil {
-			return fail(err)
-		}
-		buf := make([]byte, binary.BigEndian.Uint16(l[:]))
-		if _, err := io.ReadFull(c, buf); err != nil {
-			return fail(err)
-		}
-		m, err := parseMsg(buf)
-		switch {
-		case err != nil:
-			return nil, err
-		case m.ID != id || !m.QR:
-			return nil, errors.New("dns: reply does not match the query")
 		}
 		return m, nil
 	}
@@ -521,4 +507,28 @@ func exchange(ctx context.Context, network, addr, name string, qtype, qclass uin
 		}
 		return m, nil
 	}
+}
+
+// framedRoundTrip writes q with two-byte length framing (RFC 1035 §4.2.2,
+// also DoT's, RFC 7858 §3.3) and reads one framed reply, which must carry id.
+func framedRoundTrip(c io.ReadWriter, q []byte, id uint16) (*dnsMsg, error) {
+	if _, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...)); err != nil {
+		return nil, err
+	}
+	var l [2]byte
+	if _, err := io.ReadFull(c, l[:]); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, binary.BigEndian.Uint16(l[:]))
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return nil, err
+	}
+	m, err := parseMsg(buf)
+	switch {
+	case err != nil:
+		return nil, err
+	case m.ID != id || !m.QR:
+		return nil, errors.New("dns: reply does not match the query")
+	}
+	return m, nil
 }

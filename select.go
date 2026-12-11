@@ -9,15 +9,17 @@ package main
 //
 // phases is a phase or a range (phase.go); empty with a ':' means every phase
 // the words can apply to. Parameters follow a single phase only; today only
-// dns takes them, as record types. A word is a provider, family, class or kind
-// (filterWords), an IP (a target that overrides the profile's), or a hostname
-// (a name to resolve). ':' narrows: facets AND across dimensions, and each
+// dns takes them, as record types. A word is a provider, family, class, kind
+// or transport (filterWords, then phaseWords: the phase on the left decides
+// what a word means, so tcp is a kind in reach and a transport in dns), an IP
+// (a target that overrides the profile's), or a hostname (a name to resolve). ':' narrows: facets AND across dimensions, and each
 // dimension appears once per part (a second word is a usage error suggesting
 // the group form); a group ORs within its dimension. A phase named by several
 // parts ORs their filters. IPv6 words are matched greedily across ':';
 // brackets disambiguate ("dns:[2620:fe::fe]:v4").
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -41,18 +43,27 @@ var filterWords = map[string][2]string{
 	"lookup": {"kind", "lookup"}, "canary": {"kind", "canary"},
 }
 
+// phaseWords: words whose meaning depends on the phase, looked up before
+// filterWords. A word found only here is unknown in every other phase.
+var phaseWords = map[string]map[string][2]string{
+	"dns": {
+		"udp": {"transport", "udp"}, "tcp": {"transport", "tcp"},
+		"dot": {"transport", "dot"}, "doh": {"transport", "doh"},
+	},
+}
+
 func init() {
 	for n := range captiveEndpoints {
 		filterWords[n] = [2]string{"provider", n}
 	}
 }
 
-var dimOrder = []string{"provider", "fam", "class", "kind"}
+var dimOrder = []string{"provider", "fam", "class", "kind", "transport"}
 
 // dimNoun: a dimension as error messages name it, singular and plural.
 var dimNoun = map[string][2]string{
 	"provider": {"provider", "providers"}, "fam": {"family", "families"}, "class": {"class", "classes"},
-	"kind": {"kind", "kinds"}, "target": {"target", "targets"}, "name": {"name", "names"},
+	"kind": {"kind", "kinds"}, "transport": {"transport", "transports"}, "target": {"target", "targets"}, "name": {"name", "names"},
 }
 
 // knownWords lists the filter words by dimension, for usage errors. The
@@ -67,6 +78,9 @@ func knownWords() string {
 	}
 	var parts []string
 	for _, d := range dimOrder {
+		if len(by[d]) == 0 {
+			continue
+		}
 		sort.Strings(by[d])
 		s := dimNoun[d][0] + ": " + strings.Join(by[d], " ")
 		if d == "fam" {
@@ -74,28 +88,40 @@ func knownWords() string {
 		}
 		parts = append(parts, s)
 	}
+	for _, ph := range phaseOrder {
+		scoped := map[string][]string{}
+		for w, dv := range phaseWords[ph] {
+			scoped[dv[0]] = append(scoped[dv[0]], w)
+		}
+		for _, d := range dimOrder {
+			if ws := scoped[d]; len(ws) > 0 {
+				sort.Strings(ws)
+				parts = append(parts, dimNoun[d][0]+" ("+ph+"): "+strings.Join(ws, " "))
+			}
+		}
+	}
 	return strings.Join(parts, "; ") + "; target: an IP; name: a hostname"
 }
 
 // probeAttrs: what a filter can see of a probe (or of a row, rowAttrs).
-type probeAttrs struct{ provider, fam, class, kind, target string }
+type probeAttrs struct{ provider, fam, class, kind, transport, target string }
 
 type dimSet map[string]bool
 
 // Filter: one part's words. An empty dimension matches anything; a probe
 // without a value in a filtered dimension does not match.
 type Filter struct {
-	Provider, Fam, Class, Kind dimSet
-	Targets                    []string // canonical IPs
+	Provider, Fam, Class, Kind, Transport dimSet
+	Targets                               []string // canonical IPs
 }
 
 func (f Filter) empty() bool {
-	return len(f.Provider)+len(f.Fam)+len(f.Class)+len(f.Kind)+len(f.Targets) == 0
+	return len(f.Provider)+len(f.Fam)+len(f.Class)+len(f.Kind)+len(f.Transport)+len(f.Targets) == 0
 }
 
 func (f Filter) match(a probeAttrs) bool {
 	in := func(s dimSet, v string) bool { return len(s) == 0 || s[v] }
-	if !in(f.Provider, a.provider) || !in(f.Fam, a.fam) || !in(f.Class, a.class) || !in(f.Kind, a.kind) {
+	if !in(f.Provider, a.provider) || !in(f.Fam, a.fam) || !in(f.Class, a.class) || !in(f.Kind, a.kind) || !in(f.Transport, a.transport) {
 		return false
 	}
 	if len(f.Targets) == 0 {
@@ -110,16 +136,45 @@ func (f Filter) match(a probeAttrs) bool {
 }
 
 func (f Filter) dim(d string) dimSet {
-	return map[string]dimSet{"provider": f.Provider, "fam": f.Fam, "class": f.Class, "kind": f.Kind}[d]
+	return map[string]dimSet{"provider": f.Provider, "fam": f.Fam, "class": f.Class, "kind": f.Kind, "transport": f.Transport}[d]
 }
 
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)+\.?$`)
 
-// classify names a word's dimension (provider, fam, class, kind, target or
-// name) and its canonical value, or errors when the word is unknown.
-func classify(w string) (dim, val string, err error) {
-	if dv, ok := filterWords[strings.ToLower(w)]; ok {
+// scopeError: a word known in some phases, used in another (reach:doh).
+type scopeError struct {
+	word, phase, dim string
+	valid            []string
+}
+
+func (e *scopeError) Error() string {
+	return fmt.Sprintf("%s has no %q: it is a %s in %s", e.phase, e.word, dimNoun[e.dim][0], strings.Join(e.valid, ", "))
+}
+
+// classify names a word's dimension and canonical value outside any phase
+// (phase-scoped words are unknown there).
+func classify(w string) (dim, val string, err error) { return classifyIn("", w) }
+
+// classifyIn names a word's dimension (provider, fam, class, kind, transport,
+// target or name) and its canonical value as phase reads it, or errors when
+// the word is unknown there. Phase-scoped words win over filterWords.
+func classifyIn(phase, w string) (dim, val string, err error) {
+	lw := strings.ToLower(w)
+	if dv, ok := phaseWords[phase][lw]; ok {
 		return dv[0], dv[1], nil
+	}
+	if dv, ok := filterWords[lw]; ok {
+		return dv[0], dv[1], nil
+	}
+	var valid []string
+	d := ""
+	for _, ph := range phaseOrder {
+		if dv, ok := phaseWords[ph][lw]; ok {
+			valid, d = append(valid, ph), dv[0]
+		}
+	}
+	if len(valid) > 0 {
+		return "", "", &scopeError{word: w, phase: phase, dim: d, valid: valid}
 	}
 	if a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(w, "["), "]")); err == nil {
 		return "target", a.Unmap().String(), nil
@@ -155,7 +210,7 @@ func (f *Filter) put(dim, val string) {
 		}
 		f.Targets = append(f.Targets, val)
 	default:
-		set := map[string]*dimSet{"provider": &f.Provider, "fam": &f.Fam, "class": &f.Class, "kind": &f.Kind}[dim]
+		set := map[string]*dimSet{"provider": &f.Provider, "fam": &f.Fam, "class": &f.Class, "kind": &f.Kind, "transport": &f.Transport}[dim]
 		if *set == nil {
 			*set = dimSet{}
 		}
@@ -278,12 +333,13 @@ var phaseVocab = map[string]map[string]dimSet{
 		"target":   {},
 	},
 	"dns": {
-		"provider": {"quad9": true, "cloudflare": true, "google": true},
-		"fam":      {"4": true, "6": true},
-		"class":    {"system": true, "public": true, "lan": true, "tailnet": true, "stub": true, "os": true, "custom": true},
-		"kind":     {"lookup": true, "canary": true},
-		"target":   {},
-		"name":     {},
+		"provider":  {"quad9": true, "cloudflare": true, "google": true},
+		"fam":       {"4": true, "6": true},
+		"class":     {"system": true, "public": true, "lan": true, "tailnet": true, "stub": true, "os": true, "custom": true},
+		"kind":      {"lookup": true, "canary": true},
+		"transport": {"udp": true, "tcp": true, "dot": true, "doh": true},
+		"target":    {},
+		"name":      {},
 	},
 	"pub": {
 		"provider": {"cloudflare": true, "opendns": true, "google": true, "ipify": true},
@@ -327,11 +383,12 @@ func admits(phase string, f Filter, names bool) bool {
 	return true
 }
 
-// Part: one comma-separated part of the token.
+// Part: one comma-separated part of the token. Its words mean what each of
+// its phases reads them as, so the filter is per phase.
 type Part struct {
 	Phases   []string // canonical order
 	Params   []string // phase parameters; for dns, canonical record types
-	Filter   Filter
+	Filters  map[string]Filter
 	Names    []string
 	Escalate bool
 }
@@ -379,22 +436,12 @@ func parseSelection(tok string) (sel *Selection, ok bool, err error) {
 				sel.Types = append(sel.Types, t)
 			}
 		}
-		if len(p.Phases) == 0 { // a leading ':'
-			for _, ph := range phaseOrder {
-				if admits(ph, p.Filter, len(p.Names) > 0) {
-					p.Phases = append(p.Phases, ph)
-				}
-			}
-			if len(p.Phases) == 0 { // nothing can match: run them all and let the verdict say so
-				p.Phases = phaseOrder
-			}
-		}
 		for _, ph := range p.Phases {
 			want[ph] = true
-			if p.Filter.empty() {
+			if f := p.Filters[ph]; f.empty() {
 				open[ph] = true
 			} else {
-				sel.Filters[ph] = append(sel.Filters[ph], p.Filter)
+				sel.Filters[ph] = append(sel.Filters[ph], f)
 			}
 		}
 		sel.Names = append(sel.Names, p.Names...)
@@ -474,21 +521,78 @@ func parsePart(txt string) (p Part, isSel bool, err error) {
 		return p, true, err
 	}
 	rest := strings.TrimPrefix(tail, ":")
-	if rest == "" {
+	var facets []string
+	if rest != "" {
+		fs, e := splitWords(rest)
+		if e != nil {
+			fail(e)
+			return p, true, err
+		}
+		if fs[len(fs)-1] == "" { // a trailing ':' is ignored
+			fs = fs[:len(fs)-1]
+		}
+		facets = fs
+	}
+	p.Filters = map[string]Filter{}
+	plus := ""
+	if esc {
+		plus = "+"
+	}
+	if len(p.Phases) > 0 {
+		for _, ph := range p.Phases {
+			f, names, e := facetFilter(ph, facets, lead, plus)
+			if e != nil {
+				fail(e)
+			}
+			p.Filters[ph], p.Names = f, names
+		}
 		return p, true, err
 	}
-	facets, e := splitWords(rest)
-	if e != nil {
-		fail(e)
-		return p, true, err
+	// A leading ':': every phase that knows the words and whose rows can carry
+	// them. A word unknown to a phase rules that phase out; any other error
+	// stands.
+	var known []string
+	var scopeErr error
+	for _, ph := range phaseOrder {
+		f, names, e := facetFilter(ph, facets, lead, plus)
+		var se *scopeError
+		switch {
+		case errors.As(e, &se):
+			if scopeErr == nil {
+				scopeErr = e
+			}
+			continue
+		case e != nil:
+			fail(e)
+			return p, true, err
+		}
+		known = append(known, ph)
+		p.Filters[ph], p.Names = f, names
+		if admits(ph, f, len(names) > 0) {
+			p.Phases = append(p.Phases, ph)
+		}
 	}
-	if facets[len(facets)-1] == "" { // a trailing ':' is ignored
-		facets = facets[:len(facets)-1]
+	switch {
+	case len(known) == 0:
+		fail(scopeErr)
+	case len(p.Phases) == 0: // nothing can match: run them all and let the verdict say so
+		p.Phases = known
+	}
+	return p, true, err
+}
+
+// facetFilter reads a part's facets as phase reads them. lead and plus
+// rebuild the part for the one-dimension-once suggestion.
+func facetFilter(phase string, facets []string, lead, plus string) (f Filter, names []string, err error) {
+	fail := func(e error) {
+		if err == nil {
+			err = e
+		}
 	}
 	used := map[string]int{} // dimension → index of the facet that set it
 	for j, fc := range facets {
 		if fc == "" {
-			fail(fmt.Errorf("empty filter word in %q", txt))
+			fail(fmt.Errorf("empty filter word in %q", lead+":"+strings.Join(facets, ":")+plus))
 			continue
 		}
 		ws, e := groupWords(fc)
@@ -498,7 +602,7 @@ func parsePart(txt string) (p Part, isSel bool, err error) {
 		}
 		dim, vals, bad := "", []string(nil), false
 		for _, w := range ws {
-			d, v, e := classify(w)
+			d, v, e := classifyIn(phase, w)
 			switch {
 			case e != nil:
 				fail(e)
@@ -517,22 +621,18 @@ func parsePart(txt string) (p Part, isSel bool, err error) {
 			sugg := append([]string(nil), facets[:j]...)
 			sugg[i] = "(" + strings.Join(append(prev, ws...), ",") + ")"
 			sugg = append(sugg, facets[j+1:]...)
-			plus := ""
-			if esc {
-				plus = "+"
-			}
 			fail(fmt.Errorf("%s and %s are both %s; write %s:%s%s", facets[i], fc, dimNoun[dim][1], lead, strings.Join(sugg, ":"), plus))
 			continue
 		}
 		used[dim] = j
 		for _, v := range vals {
-			p.Filter.put(dim, v)
+			f.put(dim, v)
 			if dim == "name" {
-				p.Names = append(p.Names, v)
+				names = append(names, v)
 			}
 		}
 	}
-	return p, true, err
+	return f, names, err
 }
 
 // String renders the selection for -vv and tests: each phase with its
@@ -639,7 +739,7 @@ func (o *Opts) pulled(phase string) dimSet {
 // rowAttrs reads a row's filter attributes back, matching what its spawn site
 // used: the family falls back to the target's, the target is the bare IP.
 func rowAttrs(x Result) probeAttrs {
-	a := probeAttrs{provider: x.Provider, fam: x.Fam, class: x.Class, kind: x.Kind}
+	a := probeAttrs{provider: x.Provider, fam: x.Fam, class: x.Class, kind: x.Kind, transport: x.Transport}
 	tgt := strings.TrimSuffix(x.Target, "/tcp")
 	if h, _, err := net.SplitHostPort(tgt); err == nil {
 		tgt = h

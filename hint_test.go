@@ -29,6 +29,18 @@ func TestHintFor(t *testing.T) {
 			map[string]string{"darwin": "dig @9.9.9.9 example.com HTTPS", "linux": "dig @9.9.9.9 example.com HTTPS"}},
 		{Result{Kind: "lookup", Class: "public", Target: "9.9.9.9/tcp", QType: "TXT"}, "example.com",
 			map[string]string{"darwin": "dig +tcp @9.9.9.9 example.com TXT"}},
+		// DoT: kdig speaks it; DoH: stock macOS dig (9.10) has no +https, so curl with the query inline
+		{Result{Kind: "lookup", Class: "public", Target: "9.9.9.9:853", Transport: "dot"}, "example.com",
+			map[string]string{"darwin": "kdig +tls @9.9.9.9 example.com", "linux": "kdig +tls @9.9.9.9 example.com"}},
+		{Result{Kind: "lookup", Class: "public", Target: "[2620:fe::fe]:853", Transport: "dot", QType: "HTTPS"}, "example.com",
+			map[string]string{"darwin": "kdig +tls @2620:fe::fe example.com HTTPS"}},
+		{Result{Kind: "lookup", Class: "public", Target: "9.9.9.9:443", Transport: "doh"}, "example.com",
+			map[string]string{
+				"darwin": "curl -s -H 'accept: application/dns-message' 'https://dns.quad9.net/dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE' | xxd",
+				"linux":  "dig +https @dns.quad9.net example.com",
+			}},
+		{Result{Kind: "lookup", Class: "public", Target: "1.1.1.1:443", Transport: "doh", QType: "HTTPS"}, "example.com",
+			map[string]string{"linux": "dig +https @cloudflare-dns.com example.com HTTPS"}},
 		{Result{Kind: "lookup", Class: "system", Target: "os resolver", QType: "HTTPS"}, "example.com",
 			map[string]string{"darwin": "dig example.com HTTPS", "linux": "dig example.com HTTPS"}},
 		{Result{Kind: "lookup", Class: "system", Target: "os resolver", QType: "AAAA"}, "example.com",

@@ -54,7 +54,21 @@ func TestParseSelection(t *testing.T) {
 		{":4", "reach:v4,dns:v4,pub:v4,arp:v4"},
 		{":v6", "reach:v6,dns:v6,pub:v6,arp:v6"},
 		{":gw", "reach:gateway,arp:gateway"},
-		{":tcp", "reach:tcp"},
+		// phase-scoped words: tcp is a kind in reach and a transport in dns
+		{":tcp", "reach:tcp,dns:tcp"},
+		{"reach:tcp", "reach:tcp"},
+		{"dns:tcp", "dns:tcp"},
+		{"..dns:tcp", "reach:tcp,dns:tcp"},
+		{"dns:doh:quad9", "dns:quad9:doh"},
+		{"dns:dot:q9:v4", "dns:quad9:v4:dot"},
+		{"dns:(udp,doh)", "dns:(doh,udp)"},
+		{"dns:(udp,DoH):quad9", "dns:quad9:(doh,udp)"},
+		{"dns(A,HTTPS):doh:cf", "dns(A,HTTPS):cloudflare:doh"},
+		{"dns:lookup:tcp", "dns:lookup:tcp"},
+		{":doh", "dns:doh"},
+		{":udp", "dns:udp"},
+		{":(dot,doh)", "dns:(doh,dot)"},
+		{"reach:4,dns:tcp", "reach:v4,dns:tcp"},
 		{":ipify", "pub:ipify"},
 		{":", "reach,dns,pub,net,wifi,arp"},
 		{":apple:lookup", "reach:apple:lookup,dns:apple:lookup,pub:apple:lookup,net:apple:lookup,wifi:apple:lookup,arp:apple:lookup"}, // nothing admits it: every phase, so the verdict says so
@@ -83,7 +97,15 @@ func TestParseSelection(t *testing.T) {
 		{"dns::cf", "!"},
 		{"net..dns:4", "!"},
 		{"dns:[2620:fe::fe", "!"},
+		// a word outside the phases that know it
+		{"reach:doh", "!"},
+		{"..dns:doh", "!"},
+		{"pub:udp", "!"},
+		{"reach:(tcp,udp)", "!"},
 		// one dimension once per part
+		{"dns:tcp:udp", "!"},
+		{"dns:(tcp,icmp)", "!"},
+		{":tcp:icmp", "!"},
 		{"dns:cf:quad9", "!"},
 		{"dns:CF:Q9:V4", "!"},
 		{"dns:sys:ts", "!"},
@@ -170,6 +192,11 @@ func TestParseSelectionErrorText(t *testing.T) {
 		{"reach:4:6", "4 and 6 are both families; write reach:(4,6)"},
 		{"dns:sys:ts", "sys and ts are both classes; write dns:(sys,ts)"},
 		{"reach:tcp:icmp", "tcp and icmp are both kinds; write reach:(tcp,icmp)"},
+		{"dns:tcp:doh", "tcp and doh are both transports; write dns:(tcp,doh)"},
+		{"dns:cf:udp:doh+", "udp and doh are both transports; write dns:cf:(udp,doh)+"},
+		{"dns:(tcp,icmp)", "(tcp,icmp) mixes a transport and a kind"},
+		{"reach:doh", `reach has no "doh": it is a transport in dns`},
+		{"..dns:dot", `reach has no "dot": it is a transport in dns`},
 		{"dns:9.9.9.9:1.1.1.1", "9.9.9.9 and 1.1.1.1 are both targets; write dns:(9.9.9.9,1.1.1.1)"},
 		{":(cf,v4)", "(cf,v4) mixes a provider and a family"},
 		{"dns:(cf,9.9.9.9)", "(cf,9.9.9.9) mixes a provider and a target"},
@@ -190,6 +217,29 @@ func TestParseSelectionErrorText(t *testing.T) {
 		if !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q:\n got %q\nwant it to contain %q", c.tok, err, c.want)
 		}
+	}
+}
+
+// Transports are listed with the phase that takes them.
+func TestKnownWordsTransport(t *testing.T) {
+	if k := knownWords(); !strings.Contains(k, "transport (dns): doh dot tcp udp") {
+		t.Errorf("known words: %s", k)
+	}
+}
+
+// Each phase in a part gets the filter its own words mean: tcp is a kind in
+// reach and a transport in dns.
+func TestParseSelectionPhaseScoped(t *testing.T) {
+	sel, _, err := parseSelection(":tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, d := sel.Filters["reach"], sel.Filters["dns"]
+	if len(r) != 1 || !r[0].Kind["tcp"] || len(r[0].Transport) != 0 {
+		t.Errorf("reach: %+v", r)
+	}
+	if len(d) != 1 || !d[0].Transport["tcp"] || len(d[0].Kind) != 0 {
+		t.Errorf("dns: %+v", d)
 	}
 }
 

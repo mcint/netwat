@@ -20,5 +20,5 @@ dns:192.0.2.1+             → phases dns · dns:192.0.2.1+
 'dns:[2620:fe::fe]:v6'     → phases dns · dns:v6:[2620:fe::fe]
 dns:cf:quad9               ✗ cf and quad9 are both providers; write dns:(cf,quad9)
 net..dns                   ✗ phase range "net..dns" runs backwards (order: reach,dns,pub,net,wifi,arp)
-dns:bogus                  ✗ unknown filter word "bogus" (known — provider: android apple arch cf cloudflare fedora firefox gnome google ipify kde opendns q9 quad9 ubuntu windows; family: v4 v6 (aliases 4 6); class: custom gateway gw internet lan os public stub sys system tailnet ts; kind: canary captive icmp lookup tcp; target: an IP; name: a hostname)
+dns:bogus                  ✗ unknown filter word "bogus" (known — provider: android apple arch cf cloudflare fedora firefox gnome google ipify kde opendns q9 quad9 ubuntu windows; family: v4 v6 (aliases 4 6); class: custom gateway gw internet lan os public stub sys system tailnet ts; kind: canary captive icmp lookup tcp; transport (dns): doh dot tcp udp; target: an IP; name: a hostname)
 'reach(A)'                 ✗ reach takes no parameters (only dns does: record types)
