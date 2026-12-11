@@ -42,7 +42,8 @@ type Result struct {
 	Status  Status  `json:"status"`
 	MS      float64 `json:"ms,omitempty"`
 	Detail  string  `json:"detail,omitempty"`
-	Cmd     string  `json:"cmd,omitempty"` // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
+	Cmd     string  `json:"cmd,omitempty"`   // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
+	QType   string  `json:"qtype,omitempty"` // dns: the record type asked, when dns(…) named types (also the last word of Name)
 
 	Provider string `json:"-"` // the probe's provider word, for the defensive row filter (select.go)
 }
@@ -60,6 +61,7 @@ type Opts struct {
 	Explain  bool
 	Names    []string
 	Servers  []string
+	Types    []string        // dns record types from dns(…); empty: one combined A+AAAA lookup per server
 	Phases   []string        // selected, canonical order
 	Sel      *Selection      // parsed selection token: per-phase filters, escalating parts
 	Escalate bool            // the escalate setting: '+' on every part
@@ -303,7 +305,7 @@ func runCheck(cmd string, args []string) int {
 		}
 		o.Sel = sel
 	}
-	o.Phases = o.Sel.Phases
+	o.Phases, o.Types = o.Sel.Phases, o.Sel.Types
 	o.Sections = map[string]bool{}
 	for _, p := range o.Phases {
 		o.Sections[p] = true

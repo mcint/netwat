@@ -36,8 +36,14 @@ func hintFor(goos string, x Result, arg string) string {
 	case "captive":
 		return "curl -sv http://captive.apple.com/hotspot-detect.html"
 	case "lookup", "canary":
+		qt := ""
+		if x.QType != "" {
+			qt = " " + x.QType
+		}
 		if x.Class == "system" {
 			switch {
+			case qt != "" && x.QType != "A" && x.QType != "AAAA":
+				return "dig " + arg + qt // getaddrinfo can't ask: the system's resolv.conf servers can
 			case darwin:
 				return "dscacheutil -q host -a name " + arg
 			case linux:
@@ -47,9 +53,9 @@ func hintFor(goos string, x Result, arg string) string {
 		}
 		server, tcp := strings.CutSuffix(x.Target, "/tcp")
 		if tcp {
-			return "dig +tcp @" + server + " " + arg
+			return "dig +tcp @" + server + " " + arg + qt
 		}
-		return "dig @" + server + " " + arg
+		return "dig @" + server + " " + arg + qt
 	case "iface":
 		switch {
 		case darwin:
