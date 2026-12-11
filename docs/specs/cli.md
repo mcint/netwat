@@ -33,7 +33,7 @@ Method: a Cartesian-product spec (`~/dev-llm/ClaudeCollab/methods/seed.md` §1),
 
 | layer | form | example |
 |---|---|---|
-| built-in | — | `log` on, profile `quick` |
+| built-in | — | `log` on, profile `quick`, `quiet` off |
 | config | `~/.config/netcheck/config.json` (`$XDG_CONFIG_HOME`) | `{"log": false, "profile": "all", "profiles": {…}}` |
 | env | `NETCHECK_<KEY>` | `NETCHECK_LOG=0`, `NETCHECK_PROFILE=all` |
 | flag | `--<key>` / `--no-<key>` | `--log`, `--no-log`, `--profile=quick` |
@@ -87,9 +87,19 @@ facet     = word | "(" word *( "," word ) ")"      ; alternatives within ONE dim
 | `v4`, `v6` (aliases `4`, `6`) | family | the row's family |
 | `gw` `gateway`, `internet`, `system` `sys`, `public`, `lan`, `tailnet` `ts`, `stub`, `os`, `custom` | class | the row's class |
 | `tcp`, `icmp`, `captive`, `lookup`, `canary` | kind | the row's kind |
+| `udp`, `tcp`, `dot`, `doh` (dns only) | transport | how a dns query travels: plain DNS over UDP/53 or TCP/53, DNS-over-TLS on 853, DNS-over-HTTPS |
 | an IP address | target | runs the phase against that address only, even one outside the profile (`reach:9.9.9.10`, `dns:192.168.1.1`) |
 | a hostname (has a dot) | name | the name to resolve (`dns:github.com`). Same as a positional name |
 
+- **Phase-scoped words:** the phase on the left decides what a word on the right means. `reach:tcp` is the TCP:443 reach probe (kind), and `dns:tcp` is DNS over TCP/53 (transport). A leading `:` applies each phase's own meaning.
+- **Transports:**
+  - **Default:** `udp`. `-tcp` is the same as adding `tcp`.
+  - **`dot` and `doh`** query each selected public provider that offers them (Quad9 `dns.quad9.net`, Cloudflare `one.one.one.one` / `cloudflare-dns.com`, Google `dns.google`). They validate the server certificate against the provider's hostname, and DoH uses `application/dns-message` POST.
+  - **Other resolvers:** LAN, tailnet, stub and system resolvers have no DoT/DoH endpoint, so under `dot`/`doh` they are not spawned, and the phase notes `no checks ran` if nothing is left.
+  - **Rows:** `quad9 dns.quad9.net doh`, with hints `kdig +tls @9.9.9.9 name` and `curl -H 'accept: application/dns-message' …` (or `dig +https` where available).
+  - **Footprint:** TLS handshakes are distinctive, so neither transport runs in `quick` unless asked. `all` adds `dot` and `doh` for the providers.
+  - **Record types are not transports.** `'dns(HTTPS)'` asks for the HTTPS *record type* over the selected transport. `dns:doh` is the *transport*.
+  - **Parked:** DANE (TLSA records for a DoT server, e.g. `_853._tcp.dns.quad9.net`).
 - **Narrowing:** `:` narrows, so facets from different dimensions AND together: `dns:cf:v4` means Cloudflare over v4.
 - **One dimension once:** a dimension appears at most once per part. A second word of the same dimension is a usage error that suggests the alternative form: `dns:cf:quad9` gives "cf and quad9 are both providers; write dns:(cf,quad9)". Targets and names count as dimensions too (`dns:9.9.9.9:1.1.1.1` suggests `dns:(9.9.9.9,1.1.1.1)`). The suggestion keeps the part's other facets and its `+`.
 - **Alternatives:** `( … )` holds alternatives within one dimension: `dns:(cf,quad9)`, `reach:(v4,v6)`. Mixing dimensions inside one group is a usage error.
@@ -102,7 +112,7 @@ facet     = word | "(" word *( "," word ) ")"      ; alternatives within ONE dim
   - **Answers:** a direct answer shows the first record in brief, with `+N` for the rest. NOERROR with no record of that type is OK (`no <TYPE> record`); NXDOMAIN and other rcodes Fail.
   - **Truncation:** a truncated UDP answer is retried over TCP. If that fails, the row reads `truncated, TCP <err>`.
   - **Hints and canaries:** hints become `dig @<server> <name> <TYPE>`, and canary rows stay a single address query.
-  - **Quoting:** `(` is shell syntax. Unquoted, bash gives a syntax error and zsh reports `no matches found`, so quote these tokens: `netcheck 'dns(A,HTTPS):cf'`. A shell-safe spelling is an open question.
+  - **Quoting:** `(` is shell syntax. Unquoted, bash gives a syntax error and zsh reports `no matches found`, so tokens with parentheses must be quoted or escaped: `netcheck 'dns(A,HTTPS):cf'`. Help and examples privilege the forms that need no quoting, and mark the ones that do.
 - **Family symmetry:** neither family is special in the syntax. Every place that takes `v4` takes `v6`, and every `4` has a `6`: `-4`/`-6` (mutually exclusive), `tcp4`/`tcp6` and `icmp4`/`icmp6` rows, `v4`/`v6` chips, and the `default v4`/`default v6` route rows.
 - **Where filters apply:** they decide what is *spawned*, not just what is printed. Implicit dependencies are never filtered.
 - **Errors:** an unknown word is a usage error (exit 3), and the message lists the known words.
@@ -182,7 +192,8 @@ Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right sco
 
 - **`tty`** (a terminal):
   - Each row is one line: mark, phase, name, ms, detail.
-  - **Hints:** a grey right-aligned `# <command>` names the macOS command that inspects that row deeper, e.g. `# dig @9.9.9.9 example.com`, `# arp -an`, `# ipconfig getsummary en0`. A hint is dropped when it would wrap. `--no-hints` turns hints off. `--explain` prints each hint on its own line under its row instead.
+  - **Width:** a row never wraps. On a narrow terminal the hint goes first, then the detail is clipped with `…` to fit.
+  - **Hints:** a grey right-aligned `# <command>` names the macOS command that inspects that row deeper, e.g. `# dig @9.9.9.9 example.com`, `# arp -an`, `# ipconfig getsummary en0`. A hint is dropped when it would wrap. `--no-hints` turns hints off. **Quiet:** `quiet` is a setting (`-q` / `--quiet` / `--no-quiet`, `NETCHECK_QUIET`, `"quiet": true`) that hides hints. It's meant as a personal default, and an explicit `--hints` at a higher layer still shows them. `--explain` prints each hint on its own line under its row instead.
   - **`--focus=LIST`** highlights the listed phases (a bright header and bold rows). It changes nothing else: what runs, the order and the verdict stay the same.
   - **IP colouring** (concept): addresses are tinted by range, one hue family for private ranges, with brightness growing with range size. Separate hues mark CGNAT/tailnet, link-local, ULA (Unique Local Address), loopback and public.
 - **`plain`:** the tty layout with no colour, hints or highlight. It is chosen automatically when stdout isn't a TTY. `NO_COLOR` is honoured.
@@ -327,6 +338,10 @@ Nameserver swapping belongs here, not in netcheck. The resolver is a local DNS s
 - log rotation, later
 
 The data model sketch is in handoff §5.7.
+
+## Examples
+
+The selection examples live in one table (`examples.go`). A golden test parses every example and checks its canonical form and expansion (`testdata/examples.golden`, refreshed with `go test -run Examples -update`). The same table prints in `netcheck help select`, with the forms that need no quoting first.
 
 ## Open questions
 
