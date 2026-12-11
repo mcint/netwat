@@ -4,7 +4,9 @@ package main
 // deeper, carried in Result.Cmd. The printer decides whether to show it.
 
 import (
+	"encoding/base64"
 	"net"
+	"net/url"
 	"strings"
 )
 
@@ -50,6 +52,30 @@ func hintFor(goos string, x Result, arg string) string {
 				return "getent ahosts " + arg
 			}
 			return ""
+		}
+		switch x.Transport {
+		case "dot":
+			ip, _, _ := net.SplitHostPort(x.Target)
+			return "kdig +tls @" + ip + " " + arg + qt
+		case "doh":
+			ip, _, _ := net.SplitHostPort(x.Target)
+			u := encEndpoints[ip].doh
+			if u == "" {
+				return ""
+			}
+			if linux { // dig 9.18+ speaks DoH; macOS ships 9.10
+				pu, _ := url.Parse(u)
+				return "dig +https @" + pu.Hostname() + " " + arg + qt
+			}
+			code, _, ok := rrType(x.QType)
+			if !ok {
+				code = qtA
+			}
+			q, err := buildQuery(0, arg, code, qcIN)
+			if err != nil {
+				return ""
+			}
+			return "curl -s -H 'accept: application/dns-message' '" + u + "?dns=" + base64.RawURLEncoding.EncodeToString(q) + "' | xxd"
 		}
 		server, tcp := strings.CutSuffix(x.Target, "/tcp")
 		if tcp {
