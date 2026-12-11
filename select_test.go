@@ -16,13 +16,13 @@ func TestParseSelection(t *testing.T) {
 	cases := []struct{ tok, want string }{
 		// plain phase tokens keep working
 		{"dns", "dns"},
-		{"reach,dns", "reach dns"},
-		{"..pub", "reach dns pub"},
-		{"net..", "net wifi arp"},
+		{"reach,dns", "reach,dns"},
+		{"..pub", "reach,dns,pub"},
+		{"net..", "net,wifi,arp"},
 		{"info", "net"},
 		// filters per part, per phase; ':' narrows (AND across dimensions)
-		{"..dns:4", "reach:v4 dns:v4"},
-		{"reach:4,dns:cf", "reach:v4 dns:cloudflare"},
+		{"..dns:4", "reach:v4,dns:v4"},
+		{"reach:4,dns:cf", "reach:v4,dns:cloudflare"},
 		{"dns:cf:v4", "dns:cloudflare:v4"},
 		{"reach:captive:firefox", "reach:firefox:captive"},
 		{"arp:gw", "arp:gateway"},
@@ -35,29 +35,29 @@ func TestParseSelection(t *testing.T) {
 		{"dns:(cf)", "dns:cloudflare"},
 		{"dns:(9.9.9.9,2620:fe::fe)", "dns:(9.9.9.9,[2620:fe::fe])"},
 		{"dns:([2620:fe::fe],9.9.9.9):v6", "dns:v6:([2620:fe::fe],9.9.9.9)"},
-		{":(cf,quad9)", "reach:(cloudflare,quad9) dns:(cloudflare,quad9) pub:(cloudflare,quad9)"},
+		{":(cf,quad9)", "reach:(cloudflare,quad9),dns:(cloudflare,quad9),pub:(cloudflare,quad9)"},
 		// phase parameters: dns record types
 		{"dns(HTTPS)", "dns(HTTPS)"},
 		{"dns(https,Txt)", "dns(HTTPS,TXT)"},
 		{"dns(HTTPS):cf", "dns(HTTPS):cloudflare"},
 		{"dns(A,AAAA,HTTPS,SVCB,TXT,MX,NS,CNAME,SOA,CAA)", "dns(A,AAAA,HTTPS,SVCB,TXT,MX,NS,CNAME,SOA,CAA)"},
 		{"dns(A,a)", "dns(A)"},
-		{"dns(A,AAAA),reach", "reach dns(A,AAAA)"}, // the top-level comma respects parentheses
-		{"reach,dns(TXT):(cf,quad9):v4+", "reach dns(TXT):(cloudflare,quad9):v4 +dns"},
+		{"dns(A,AAAA),reach", "reach,dns(A,AAAA)"}, // the top-level comma respects parentheses
+		{"reach,dns(TXT):(cf,quad9):v4+", "reach,dns(TXT):(cloudflare,quad9):v4+"},
 		{"dns(MX),dns(TXT):cf", "dns(MX,TXT)"}, // types: the union over dns parts; the unfiltered part wins
 		// the same phase in several parts: OR; an unfiltered part wins
-		{"reach:4,reach:cf", "reach:v4|cloudflare"},
-		{"reach:4,..dns", "reach dns"},
-		{"dns,:cf", "reach:cloudflare dns pub:cloudflare"},
+		{"reach:4,reach:cf", "reach:v4,reach:cloudflare"},
+		{"reach:4,..dns", "reach,dns"},
+		{"dns,:cf", "reach:cloudflare,dns,pub:cloudflare"},
 		// a leading ':' means every phase the words can apply to
-		{":quad9", "reach:quad9 dns:quad9"},
-		{":4", "reach:v4 dns:v4 pub:v4 arp:v4"},
-		{":v6", "reach:v6 dns:v6 pub:v6 arp:v6"},
-		{":gw", "reach:gateway arp:gateway"},
+		{":quad9", "reach:quad9,dns:quad9"},
+		{":4", "reach:v4,dns:v4,pub:v4,arp:v4"},
+		{":v6", "reach:v6,dns:v6,pub:v6,arp:v6"},
+		{":gw", "reach:gateway,arp:gateway"},
 		{":tcp", "reach:tcp"},
 		{":ipify", "pub:ipify"},
-		{":", "reach dns pub net wifi arp"},
-		{":apple:lookup", "reach:apple:lookup dns:apple:lookup pub:apple:lookup net:apple:lookup wifi:apple:lookup arp:apple:lookup"}, // nothing admits it: every phase, so the verdict says so
+		{":", "reach,dns,pub,net,wifi,arp"},
+		{":apple:lookup", "reach:apple:lookup,dns:apple:lookup,pub:apple:lookup,net:apple:lookup,wifi:apple:lookup,arp:apple:lookup"}, // nothing admits it: every phase, so the verdict says so
 		// targets and names
 		{"reach:9.9.9.10", "reach:9.9.9.10"},
 		{"dns:192.168.1.1", "dns:192.168.1.1"},
@@ -65,18 +65,18 @@ func TestParseSelection(t *testing.T) {
 		{"dns:[2620:fe::fe]:4", "dns:v4:[2620:fe::fe]"},
 		{"dns:2620:fe::fe:4", "dns:[2620:fe::fe:4]"}, // greedy: brackets disambiguate
 		{"reach:::1", "reach:[::1]"},
-		{"dns:github.com", "dns name=github.com"},
-		{":github.com", "dns name=github.com"},
-		{"dns:cf:github.com", "dns:cloudflare name=github.com"},
-		{"dns:(github.com,example.org)", "dns name=github.com,example.org"},
+		{"dns:github.com", "dns:github.com"},
+		{":github.com", "dns:github.com"},
+		{"dns:cf:github.com", "dns:cloudflare:github.com"},
+		{"dns:(github.com,example.org)", "dns:(github.com,example.org)"},
 		{"dns:", "dns"},
 		{"dns:cf:", "dns:cloudflare"}, // a trailing ':' is ignored
 		// escalation
-		{"dns+", "dns +dns"},
-		{"dns(A)+", "dns(A) +dns"},
-		{"arp:gw+", "arp:gateway +arp"},
-		{"reach:4,dns+", "reach:v4 dns +dns"},
-		{"..dns+", "reach dns +reach"},
+		{"dns+", "dns+"},
+		{"dns(A)+", "dns(A)+"},
+		{"arp:gw+", "arp:gateway+"},
+		{"reach:4,dns+", "reach:v4,dns+"},
+		{"..dns+", "reach+,dns"},
 		// usage errors: phase-shaped but invalid
 		{"dns:bogus", "!"},
 		{":bogus", "!"},

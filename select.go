@@ -537,34 +537,51 @@ func parsePart(txt string) (p Part, isSel bool, err error) {
 
 // String renders the selection for -vv and tests: each phase with its
 // filters ('|' = OR), the names, and '+FIRST' per escalating part.
+// String renders the canonical selection token: it parses back to itself
+// (examples_test.go TestExamplesCanonicalRoundTrip), so -vv output can be
+// pasted as input. Phases expand to an explicit comma list in canonical order;
+// each filter becomes its own part; hostname words ride on dns parts; + marks
+// the parts that escalate.
 func (s *Selection) String() string {
 	if s == nil {
 		return "-"
 	}
-	var out []string
-	for _, ph := range s.Phases {
-		x := ph
-		if ph == "dns" && len(s.Types) > 0 {
-			x += "(" + strings.Join(s.Types, ",") + ")"
-		}
-		var fs []string
-		for _, f := range s.Filters[ph] {
-			fs = append(fs, f.String())
-		}
-		if len(fs) > 0 {
-			x += ":" + strings.Join(fs, "|")
-		}
-		out = append(out, x)
-	}
-	if len(s.Names) > 0 {
-		out = append(out, "name="+strings.Join(s.Names, ","))
-	}
+	esc := map[string]bool{}
 	for _, p := range s.Parts {
 		if p.Escalate && len(p.Phases) > 0 {
-			out = append(out, "+"+p.Phases[0])
+			esc[p.Phases[0]] = true
 		}
 	}
-	return strings.Join(out, " ")
+	var out []string
+	for _, ph := range s.Phases {
+		base := ph
+		if ph == "dns" && len(s.Types) > 0 {
+			base += "(" + strings.Join(s.Types, ",") + ")"
+		}
+		name := ""
+		if ph == "dns" && len(s.Names) == 1 {
+			name = ":" + s.Names[0]
+		} else if ph == "dns" && len(s.Names) > 1 {
+			name = ":(" + strings.Join(s.Names, ",") + ")"
+		}
+		suffix := ""
+		if esc[ph] {
+			suffix = "+"
+		}
+		fs := s.Filters[ph]
+		if len(fs) == 0 {
+			out = append(out, base+name+suffix)
+			continue
+		}
+		for _, f := range fs {
+			x := base
+			if fsx := f.String(); fsx != "" {
+				x += ":" + fsx
+			}
+			out = append(out, x+name+suffix)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // want is the single filter predicate: does phase want a probe with these
