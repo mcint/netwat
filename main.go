@@ -95,9 +95,7 @@ func cli(args []string) int {
 		case "-h", "--help":
 			args[0] = "help"
 		}
-		if !strings.HasPrefix(args[0], "-") {
-			cmd, args = args[0], args[1:]
-		}
+		cmd, args = splitCommand(args) // the command word may follow flags
 	}
 	if _, ok, _ := parseSelection(cmd); ok {
 		return runCheck("phases", append([]string{cmd}, args...))
@@ -124,6 +122,32 @@ func cli(args []string) int {
 		return runCheck("netcheck", append([]string{cmd}, args...)) // `netcheck github.com`
 	}
 	return runExternal(cmd, args)
+}
+
+// splitCommand finds the command word anywhere after leading flags
+// (`netcheck --no-log check dns`), skipping the values of flags that take one.
+// With no command word it returns "netcheck" (the bare default run).
+func splitCommand(args []string) (string, []string) {
+	takesValue := map[string]bool{"t": true, "timeout": true, "name": true, "server": true, "profile": true,
+		"p": true, "order": true, "focus": true, "iface": true, "i": true, "phases": true}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if name := strings.TrimLeft(a, "-"); !strings.Contains(name, "=") && takesValue[name] {
+				i++ // its value
+			}
+			continue
+		}
+		rest := append(append([]string{}, args[:i]...), args[i+1:]...)
+		if len(rest) == 0 {
+			rest = nil
+		}
+		return a, rest
+	}
+	return "netcheck", args
 }
 
 // looksLikeName: a bare first word that is an IP or a dotted hostname is a name
@@ -670,6 +694,30 @@ func verdict(rs []Result, o *Opts) Verdict {
 			add(1, "DHCP/LAN DNS server failing — bypass it (public or stub upstream)")
 		} else if f["dns-lan"] == meh {
 			add(1, "DHCP/LAN DNS server slow")
+		}
+		// public DNS by transport: failing over some (dot/doh) but not others is a
+		// finding (TLS to resolvers blocked or intercepted), never "all good"
+		trBest := map[string]tri{}
+		for _, tr := range []string{"udp", "tcp", "dot", "doh"} {
+			trBest[tr] = agg(rs, true, func(x Result) bool {
+				return x.Section == "dns" && x.Kind == "lookup" && x.Class == "public" && x.Transport == tr
+			})
+		}
+		var failTr, okTr []string
+		for _, tr := range []string{"udp", "tcp", "dot", "doh"} {
+			switch trBest[tr] {
+			case bad:
+				failTr = append(failTr, tr)
+			case good, meh:
+				okTr = append(okTr, tr)
+			}
+		}
+		switch {
+		case len(failTr) > 0 && len(okTr) > 0:
+			add(1, "public DNS fails over "+strings.Join(failTr, ", ")+" but works over "+strings.Join(okTr, ", ")+
+				" — that transport is blocked or intercepted on this network")
+		case f["dns-pub"] == bad && f["dns-sys"] == good:
+			add(1, "public resolvers unreachable directly, but the system path works — outbound DNS to the internet filtered? (netcheck dns:public -v)")
 		}
 		if f["dns-custom"] == bad {
 			var bads []string

@@ -415,6 +415,23 @@ func goResolver(server, network string, to time.Duration) *net.Resolver {
 	}
 }
 
+// lookupName: label, then the transport when it isn't plain udp, then the
+// server, then the record type: "quad9 doh 9.9.9.9 HTTPS". The transport comes
+// before the address so a clipped name column never hides it.
+func lookupName(label, server, transport, qtype string) string {
+	parts := []string{label}
+	if server != "" {
+		if transport != "" && transport != "udp" {
+			parts = append(parts, transport)
+		}
+		parts = append(parts, server)
+	}
+	if qtype != "" {
+		parts = append(parts, qtype)
+	}
+	return strings.Join(parts, " ")
+}
+
 // lookup: server=="" means the OS path (getaddrinfo / libSystem on macOS).
 func (r *Runner) lookup(ctx context.Context, s probeSpec) {
 	class, label, server, transport, name, canary := s.class, s.label, s.server, s.transport, s.qname, s.kind == "canary"
@@ -430,18 +447,13 @@ func (r *Runner) lookup(ctx context.Context, s probeSpec) {
 			tgt = net.JoinHostPort(server, "443")
 		}
 	}
-	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Name: label, Provider: s.provider, QType: s.qtype}
+	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Provider: s.provider, QType: s.qtype,
+		Name: lookupName(label, server, transport, s.qtype)}
 	if server != "" {
-		x.Name, x.Transport = label+" "+tgt, transport
+		x.Transport = transport
 		if x.Transport == "" {
 			x.Transport = "udp"
 		}
-		if transport == "dot" || transport == "doh" {
-			x.Name = label + " " + server + " " + transport
-		}
-	}
-	if s.qtype != "" {
-		x.Name += " " + s.qtype
 	}
 	if canary {
 		x.Kind = "canary"

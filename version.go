@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const baseVersion = "0.5.13"
+const baseVersion = "0.5.14"
 
 var devN string // set via -ldflags -X main.devN=<commit count>
 

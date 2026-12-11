@@ -282,7 +282,7 @@ func TestLookupEncryptedRows(t *testing.T) {
 	fakeEnc(t, srv.Certificate(), srv.Listener.Addr().String())
 
 	x := lookupRow(t, dnsSpec("public", "quad9", "192.0.2.53", "doh", "example.com", false))
-	if x.Name != "quad9 192.0.2.53 doh" || x.Transport != "doh" || x.Target != "192.0.2.53:443" || x.Class != "public" ||
+	if x.Name != "quad9 doh 192.0.2.53" || x.Transport != "doh" || x.Target != "192.0.2.53:443" || x.Class != "public" ||
 		x.Status != OK || x.Detail != "example.com → 192.0.2.1" {
 		t.Errorf("doh row %+v", x)
 	}
@@ -301,7 +301,7 @@ func TestLookupEncryptedRows(t *testing.T) {
 	s := dnsSpec("public", "quad9", "192.0.2.53", "dot", "example.com", false)
 	s.qtype = "HTTPS"
 	x = lookupRow(t, s)
-	if x.Name != "quad9 192.0.2.53 dot HTTPS" || x.Transport != "dot" || x.Target != "192.0.2.53:853" || x.QType != "HTTPS" ||
+	if x.Name != "quad9 dot 192.0.2.53 HTTPS" || x.Transport != "dot" || x.Target != "192.0.2.53:853" || x.QType != "HTTPS" ||
 		x.Status != OK || x.Detail != "example.com → no HTTPS record" || x.Cmd != hintFor(runtime.GOOS, x, "example.com") {
 		t.Errorf("dot typed row %+v", x)
 	}
