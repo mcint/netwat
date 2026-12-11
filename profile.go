@@ -35,10 +35,11 @@ import (
 )
 
 type Profile struct {
-	Name    string
-	Reach   []target
-	DNS     []target
-	Captive []string // captive endpoint names (captive.go); empty = platform default
+	Name       string
+	Reach      []target
+	DNS        []target
+	Captive    []string // captive endpoint names (captive.go); empty = platform default
+	Transports []string // dns transports added for the public resolvers (all: dot, doh); udp always runs
 }
 
 var (
@@ -56,7 +57,7 @@ var (
 var builtinProfiles = map[string]Profile{
 	// quick: one provider per family; redundant targets are noise while debugging
 	"quick": {Name: "quick", Reach: []target{quad9v4, quad9v6}, DNS: []target{quad9v4, quad9v6}},
-	"all":   {Name: "all", Reach: allPublic, DNS: allPublic},
+	"all":   {Name: "all", Reach: allPublic, DNS: allPublic, Transports: []string{"dot", "doh"}},
 }
 
 // knownLabel names well-known public resolvers for unlabelled profile entries.
@@ -101,7 +102,8 @@ func resolveDef(name string, defs map[string]json.RawMessage, seen map[string]bo
 	raw, ok := defs[name]
 	if !ok || seen[name] {
 		if b, ok := builtinProfiles[name]; ok {
-			return &Profile{Name: name, Reach: append([]target(nil), b.Reach...), DNS: append([]target(nil), b.DNS...)}, nil
+			return &Profile{Name: name, Reach: append([]target(nil), b.Reach...), DNS: append([]target(nil), b.DNS...),
+				Transports: append([]string(nil), b.Transports...)}, nil
 		}
 		if seen[name] {
 			return nil, fmt.Errorf("profile %q: extends cycle", name)
@@ -121,7 +123,7 @@ func resolveDef(name string, defs map[string]json.RawMessage, seen map[string]bo
 		if err != nil {
 			return nil, err
 		}
-		p.Reach, p.DNS, p.Captive = base.Reach, base.DNS, base.Captive
+		p.Reach, p.DNS, p.Captive, p.Transports = base.Reach, base.DNS, base.Captive, base.Transports
 	}
 	if len(d.Captive) > 0 {
 		p.Captive = d.Captive

@@ -91,6 +91,24 @@ func TestResolveProfile(t *testing.T) {
 }
 
 // Opts built without runCheck (tests, library use) still get a usable profile.
+// all adds the dot and doh transports; quick adds none; a named profile
+// inherits them through extends.
+func TestProfileTransports(t *testing.T) {
+	defs := map[string]json.RawMessage{
+		"big":  json.RawMessage(`{"extends":"all","dns":["192.0.2.53"]}`),
+		"home": json.RawMessage(`{"extends":"quick"}`),
+	}
+	for name, want := range map[string]string{"quick": "", "all": "dot doh", "big": "dot doh", "home": ""} {
+		p, err := resolveProfile(name, defs, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(p.Transports, " "); got != want {
+			t.Errorf("%s: transports %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestOptsProfileFallback(t *testing.T) {
 	if p := (&Opts{}).profile(); p == nil || len(p.Reach) != 2 {
 		t.Fatalf("zero Opts profile = %+v, want quick", p)

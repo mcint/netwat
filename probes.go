@@ -32,14 +32,13 @@ const slowDNS = 300.0 // ms
 // is spawned (profile, pulled providers, IP overrides, then Opts.want).
 type probeSpec struct {
 	probeAttrs
-	phase   string
-	t       target    // reach: the tcp/icmp destination (ip may carry a %zone)
-	ep      captiveEP // reach: captive
-	label   string    // dns: row label
-	server  string    // dns: "" = the OS path
-	network string    // dns: udp | tcp
-	qname   string    // dns
-	qtype   string    // dns: a record type from dns(…); "" = the combined A+AAAA lookup
+	phase  string
+	t      target    // reach: the tcp/icmp destination (ip may carry a %zone)
+	ep     captiveEP // reach: captive
+	label  string    // dns: row label
+	server string    // dns: "" = the OS path
+	qname  string    // dns
+	qtype  string    // dns: a record type from dns(…); "" = the combined A+AAAA lookup
 }
 
 func famOf(ip string) string {
@@ -214,7 +213,7 @@ func dnsPublic(o *Opts) []target {
 	return candidates(o.profile().DNS, o.pulled("dns"), nil, o.No4, o.No6)
 }
 
-func dnsSpec(class, label, server, network, qname string, canary bool) probeSpec {
+func dnsSpec(class, label, server, transport, qname string, canary bool) probeSpec {
 	kind := "lookup"
 	if canary {
 		kind = "canary"
@@ -223,8 +222,45 @@ func dnsSpec(class, label, server, network, qname string, canary bool) probeSpec
 	if class == "public" {
 		prov = label
 	}
-	return probeSpec{probeAttrs: probeAttrs{provider: prov, fam: famOf(server), class: class, kind: kind, target: server},
-		phase: "dns", label: label, server: server, network: network, qname: qname}
+	return probeSpec{probeAttrs: probeAttrs{provider: prov, fam: famOf(server), class: class, kind: kind, transport: transport, target: server},
+		phase: "dns", label: label, server: server, qname: qname}
+}
+
+// dnsTransports: what direct queries travel over, in canonical order: udp
+// always, tcp under -tcp, the profile's (all: dot, doh), and any transport a
+// dns filter names (so dns:doh spawns DoH; Opts.want then keeps only it).
+func dnsTransports(o *Opts) []string {
+	on := map[string]bool{"udp": true, "tcp": o.TCP}
+	for _, t := range o.profile().Transports {
+		on[t] = true
+	}
+	if o.Sel != nil {
+		for _, f := range o.Sel.Filters["dns"] {
+			for t := range f.Transport {
+				on[t] = true
+			}
+		}
+	}
+	var out []string
+	for _, t := range []string{"udp", "tcp", "dot", "doh"} {
+		if on[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// directSpecs: one lookup of qname at server per transport. DoT and DoH run
+// only where encEndpoints knows the server's endpoint (public providers).
+func directSpecs(o *Opts, class, label, server, qname string) []probeSpec {
+	var out []probeSpec
+	for _, tr := range dnsTransports(o) {
+		if _, ok := encEndpoints[server]; (tr == "dot" || tr == "doh") && !ok {
+			continue
+		}
+		out = append(out, dnsSpec(class, label, server, tr, qname, false))
+	}
+	return out
 }
 
 // typed expands each lookup into one spec per record type when dns(…) named
@@ -254,16 +290,13 @@ func dnsBasePlan(o *Opts) []probeSpec {
 	}
 	all = append(all, dnsSpec("system", "system", "", "", canaryName, true))
 	for _, t := range dnsPublic(o) {
-		s := dnsSpec("public", t.label, t.ip, "udp", o.Names[0], false)
-		s.provider = providerOf(t)
-		all = append(all, s)
-		if o.TCP && t.fam == "4" {
-			s.network = "tcp"
+		for _, s := range directSpecs(o, "public", t.label, t.ip, o.Names[0]) {
+			s.provider = providerOf(t)
 			all = append(all, s)
 		}
 	}
 	for _, s := range o.Servers {
-		all = append(all, dnsSpec("custom", "custom", s, "udp", o.Names[0], false))
+		all = append(all, directSpecs(o, "custom", "custom", s, o.Names[0])...)
 	}
 	return typed(o, wanted(o, all))
 }
@@ -308,7 +341,7 @@ func dependentPlan(o *Opts, ni *NetInfo) []probeSpec {
 				return
 			}
 			seen[ip] = true
-			all = append(all, dnsSpec(class, label, ip, "udp", o.Names[0], false))
+			all = append(all, directSpecs(o, class, label, ip, o.Names[0])...)
 			if class == "lan" {
 				all = append(all, dnsSpec(class, label, ip, "udp", canaryName, true))
 			}
@@ -370,6 +403,9 @@ func resolverClass(s string) string {
 const canaryName = "netcheck-canary.invalid"
 
 func goResolver(server, network string, to time.Duration) *net.Resolver {
+	if network == "" {
+		network = "udp"
+	}
 	return &net.Resolver{
 		PreferGo:     true,
 		StrictErrors: true,
@@ -381,17 +417,28 @@ func goResolver(server, network string, to time.Duration) *net.Resolver {
 
 // lookup: server=="" means the OS path (getaddrinfo / libSystem on macOS).
 func (r *Runner) lookup(ctx context.Context, s probeSpec) {
-	class, label, server, network, name, canary := s.class, s.label, s.server, s.network, s.qname, s.kind == "canary"
+	class, label, server, transport, name, canary := s.class, s.label, s.server, s.transport, s.qname, s.kind == "canary"
 	res, q, tgt := net.DefaultResolver, name, "os resolver"
 	if server != "" {
-		res, q, tgt = goResolver(server, network, r.o.Timeout), strings.TrimSuffix(name, ".")+".", server
-		if network == "tcp" {
+		res, q, tgt = goResolver(server, transport, r.o.Timeout), strings.TrimSuffix(name, ".")+".", server
+		switch transport {
+		case "tcp":
 			tgt += "/tcp"
+		case "dot":
+			tgt = net.JoinHostPort(server, "853")
+		case "doh":
+			tgt = net.JoinHostPort(server, "443")
 		}
 	}
 	x := Result{Section: "dns", Kind: "lookup", Class: class, Target: tgt, Name: label, Provider: s.provider, QType: s.qtype}
 	if server != "" {
-		x.Name = label + " " + tgt
+		x.Name, x.Transport = label+" "+tgt, transport
+		if x.Transport == "" {
+			x.Transport = "udp"
+		}
+		if transport == "dot" || transport == "doh" {
+			x.Name = label + " " + server + " " + transport
+		}
 	}
 	if s.qtype != "" {
 		x.Name += " " + s.qtype
@@ -403,10 +450,26 @@ func (r *Runner) lookup(ctx context.Context, s probeSpec) {
 	cctx, cancel := context.WithTimeout(ctx, r.o.Timeout)
 	defer cancel()
 	if s.qtype != "" {
-		r.emit(r.lookupTyped(cctx, x, server, network, name, s.qtype))
+		r.emit(r.lookupTyped(cctx, x, server, transport, name, s.qtype))
 		return
 	}
 	t0 := time.Now()
+	if transport == "dot" || transport == "doh" {
+		rs, err := encQuery(cctx, transport, server, name, []uint16{qtA, qtAAAA})
+		x.MS = ms(time.Since(t0))
+		if err != nil && cctx.Err() != nil {
+			err = cctx.Err()
+		}
+		x.Status, x.Detail = encOutcome(name, rs, err)
+		if x.Status == OK && x.MS > slowDNS {
+			x.Status, x.Detail = Warn, x.Detail+"  (slow)"
+		}
+		if x.Status == Fail || x.Status == Skip {
+			x.MS = 0
+		}
+		r.emit(x)
+		return
+	}
 	ips, err := res.LookupNetIP(cctx, "ip", q)
 	x.MS = ms(time.Since(t0))
 
@@ -469,6 +532,18 @@ func (r *Runner) lookupTyped(ctx context.Context, x Result, server, network, nam
 		default:
 			x.Status, x.Detail = Fail, name+"  "+shortErr(ctx, err)
 		}
+	} else if network == "dot" || network == "doh" {
+		code, _, _ := rrType(qtype)
+		var m *dnsMsg
+		rs, err := encQuery(ctx, network, server, name, []uint16{code})
+		x.MS = ms(time.Since(t0))
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if len(rs) > 0 {
+			m = rs[0]
+		}
+		x.Status, x.Detail = typedOutcome(name, qtype, m, err)
 	} else {
 		code, _, _ := rrType(qtype)
 		m, err := dnsQuery(ctx, network, server, name, code)
@@ -490,9 +565,12 @@ func (r *Runner) lookupTyped(ctx context.Context, x Result, server, network, nam
 // typedOutcome judges a direct typed query: an answer summarises; NOERROR
 // without a record of the type is OK; NXDOMAIN and other rcodes fail.
 func typedOutcome(name, qtype string, m *dnsMsg, err error) (Status, string) {
+	var te *tlsError
 	switch {
 	case noRoute(err):
 		return Skip, name + "  no IPv6 route"
+	case errors.As(err, &te):
+		return Fail, name + "  " + te.Error()
 	case err != nil && m != nil && m.TC:
 		return Fail, name + "  truncated, TCP " + shortErr(context.Background(), err)
 	case err != nil:

@@ -722,7 +722,7 @@ func (o *Opts) pulled(phase string) dimSet {
 // rowAttrs reads a row's filter attributes back, matching what its spawn site
 // used: the family falls back to the target's, the target is the bare IP.
 func rowAttrs(x Result) probeAttrs {
-	a := probeAttrs{provider: x.Provider, fam: x.Fam, class: x.Class, kind: x.Kind}
+	a := probeAttrs{provider: x.Provider, fam: x.Fam, class: x.Class, kind: x.Kind, transport: x.Transport}
 	tgt := strings.TrimSuffix(x.Target, "/tcp")
 	if h, _, err := net.SplitHostPort(tgt); err == nil {
 		tgt = h

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -247,5 +248,61 @@ func TestEncEndpoints(t *testing.T) {
 		if _, ok := encEndpoints[t0.ip]; !ok {
 			t.Errorf("profile resolver %s has no DoT/DoH endpoint", t0.ip)
 		}
+	}
+}
+
+// lookupRow runs one dns spec through Runner.lookup and returns its row.
+func lookupRow(t *testing.T, s probeSpec) Result {
+	t.Helper()
+	r := newRunner(&Opts{Timeout: 3 * time.Second})
+	go func() {
+		r.lookup(context.Background(), s)
+		close(r.out)
+	}()
+	var got []Result
+	for x := range r.out {
+		got = append(got, x)
+	}
+	if len(got) != 1 {
+		t.Fatalf("rows: %+v", got)
+	}
+	return got[0]
+}
+
+// A dot/doh row is named "<label> <ip> <transport> [TYPE]", carries its
+// transport, and keeps class public so the dns-pub chip aggregates it.
+func TestLookupEncryptedRows(t *testing.T) {
+	encEndpoints["192.0.2.53"] = encEndpoint{"example.com", "https://example.com/dns-query"}
+	t.Cleanup(func() { delete(encEndpoints, "192.0.2.53") })
+	srv := dohServer(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(dnsReply(b))
+	})
+	fakeEnc(t, srv.Certificate(), srv.Listener.Addr().String())
+
+	x := lookupRow(t, dnsSpec("public", "quad9", "192.0.2.53", "doh", "example.com", false))
+	if x.Name != "quad9 192.0.2.53 doh" || x.Transport != "doh" || x.Target != "192.0.2.53:443" || x.Class != "public" ||
+		x.Status != OK || x.Detail != "example.com → 192.0.2.1" {
+		t.Errorf("doh row %+v", x)
+	}
+	if a := rowAttrs(x); a.transport != "doh" || a.target != "192.0.2.53" || a.fam != "4" {
+		t.Errorf("doh row attrs %+v", a)
+	}
+
+	// the real Quad9 entry: the test certificate does not name dns.quad9.net
+	x = lookupRow(t, dnsSpec("public", "quad9", "9.9.9.9", "doh", "example.com", false))
+	if x.Status != Fail || x.Detail != "example.com  TLS: certificate for example.com not valid for dns.quad9.net" || x.MS != 0 {
+		t.Errorf("doh cert row %+v", x)
+	}
+
+	addr, cert := dotServer(t)
+	fakeEnc(t, cert, addr)
+	s := dnsSpec("public", "quad9", "192.0.2.53", "dot", "example.com", false)
+	s.qtype = "HTTPS"
+	x = lookupRow(t, s)
+	if x.Name != "quad9 192.0.2.53 dot HTTPS" || x.Transport != "dot" || x.Target != "192.0.2.53:853" || x.QType != "HTTPS" ||
+		x.Status != OK || x.Detail != "example.com → no HTTPS record" || x.Cmd != hintFor(runtime.GOOS, x, "example.com") {
+		t.Errorf("dot typed row %+v", x)
 	}
 }

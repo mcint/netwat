@@ -18,6 +18,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -103,6 +104,42 @@ func certErr(host string, err error) error {
 		return &tlsError{host, fmt.Sprintf("certificate for %s %s", subject(ci.Cert), why), err}
 	}
 	return err
+}
+
+// encQuery asks ip over transport (dot or doh) for name, once per qtype,
+// using the provider endpoint encEndpoints names for ip.
+func encQuery(ctx context.Context, transport, ip, name string, qtypes []uint16) ([]*dnsMsg, error) {
+	e, ok := encEndpoints[ip]
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("no %s endpoint known for %s", transport, ip)
+	case transport == "dot":
+		return dotQuery(ctx, ip, e.dot, name, qtypes)
+	}
+	return dohQuery(ctx, ip, e.doh, name, qtypes)
+}
+
+// encOutcome judges a combined A+AAAA lookup over dot or doh: the addresses
+// of both answers; NOERROR with none is OK; NXDOMAIN and other rcodes fail.
+func encOutcome(name string, ms []*dnsMsg, err error) (Status, string) {
+	if err != nil {
+		return typedOutcome(name, "A", nil, err)
+	}
+	var ips []netip.Addr
+	for _, m := range ms {
+		if m.RCode != 0 {
+			return Fail, name + "  " + rcodeName(m.RCode)
+		}
+		for _, rr := range m.Answers {
+			if rr.Section == 1 && (rr.Type == qtA || rr.Type == qtAAAA) && rr.IP.IsValid() {
+				ips = append(ips, rr.IP)
+			}
+		}
+	}
+	if len(ips) == 0 {
+		return OK, name + " → no A/AAAA record"
+	}
+	return OK, name + " → " + ipSummary(ips)
 }
 
 // dotQuery asks ip:853 over TLS (ServerName host) for name, once per qtype,

@@ -34,8 +34,8 @@ func specList(ps []probeSpec) string {
 		if p.target != "" {
 			s += " " + p.target
 		}
-		if p.network == "tcp" {
-			s += "/tcp"
+		if p.transport != "" && p.transport != "udp" {
+			s += "/" + p.transport
 		}
 		if p.qname != "" && p.qname != "example.com" && p.kind == "lookup" {
 			s += " " + p.qname
@@ -108,21 +108,50 @@ func TestDNSBasePlan(t *testing.T) {
 		{"dns(TXT,MX):cf:v4", "lookup public cloudflare 1.1.1.1 MX; lookup public cloudflare 1.1.1.1 TXT"},
 		{"dns(HTTPS):sys", "canary system; lookup system HTTPS"},
 		{"dns(CAA):sys:github.com", "canary system; lookup system CAA; lookup system github.com CAA"},
+		// transports: udp by default; a transport word adds that transport and keeps only it
+		{"dns:udp", "lookup public quad9 2620:fe::fe; lookup public quad9 9.9.9.9"},
+		{"dns:tcp", "lookup public quad9 2620:fe::fe/tcp; lookup public quad9 9.9.9.9/tcp"},
+		{":tcp", "lookup public quad9 2620:fe::fe/tcp; lookup public quad9 9.9.9.9/tcp"},
+		{"dns:doh", "lookup public quad9 2620:fe::fe/doh; lookup public quad9 9.9.9.9/doh"},
+		{"dns:dot:quad9:v4", "lookup public quad9 9.9.9.9/dot"},
+		{"dns:(udp,doh):quad9", "lookup public quad9 2620:fe::fe; lookup public quad9 2620:fe::fe/doh; lookup public quad9 9.9.9.9; lookup public quad9 9.9.9.9/doh"},
+		{"dns(A,HTTPS):doh:cf:v4", "lookup public cloudflare 1.1.1.1/doh A; lookup public cloudflare 1.1.1.1/doh HTTPS"},
+		{"dns:dot:google", "lookup public google 2001:4860:4860::8888/dot; lookup public google 8.8.8.8/dot"},
+		{"dns:sys:doh", ""}, // the system path has no transport of its own
+		{"dns:canary:doh", ""},
 	}
 	for _, c := range cases {
 		if got := specList(dnsBasePlan(filterOpts(t, c.tok))); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.tok, got, c.want)
 		}
 	}
+	// -tcp adds the tcp transport to every direct query
 	o := filterOpts(t, "dns:4")
 	o.TCP, o.Servers = true, []string{"192.0.2.53"}
-	if got, want := specList(dnsBasePlan(o)), "lookup custom 192.0.2.53; lookup public quad9 9.9.9.9; lookup public quad9 9.9.9.9/tcp"; got != want {
+	if got, want := specList(dnsBasePlan(o)), "lookup custom 192.0.2.53; lookup custom 192.0.2.53/tcp; lookup public quad9 9.9.9.9; lookup public quad9 9.9.9.9/tcp"; got != want {
 		t.Errorf("dns:4 -tcp -server:\n got %s\nwant %s", got, want)
 	}
 	o = filterOpts(t, "dns(SOA):v4")
 	o.TCP, o.Servers = true, []string{"192.0.2.53"}
-	if got, want := specList(dnsBasePlan(o)), "lookup custom 192.0.2.53 SOA; lookup public quad9 9.9.9.9 SOA; lookup public quad9 9.9.9.9/tcp SOA"; got != want {
+	if got, want := specList(dnsBasePlan(o)), "lookup custom 192.0.2.53 SOA; lookup custom 192.0.2.53/tcp SOA; lookup public quad9 9.9.9.9 SOA; lookup public quad9 9.9.9.9/tcp SOA"; got != want {
 		t.Errorf("dns(SOA):v4 -tcp -server:\n got %s\nwant %s", got, want)
+	}
+	// a custom server has no DoT/DoH endpoint
+	o = filterOpts(t, "dns:doh:v4")
+	o.Servers = []string{"192.0.2.53"}
+	if got, want := specList(dnsBasePlan(o)), "lookup public quad9 9.9.9.9/doh"; got != want {
+		t.Errorf("dns:doh:v4 -server:\n got %s\nwant %s", got, want)
+	}
+	// profile all adds dot and doh for its public providers, and nothing else
+	o = filterOpts(t, "dns:quad9:v4")
+	o.Prof = &Profile{Name: "all", DNS: allPublic, Transports: []string{"dot", "doh"}}
+	if got, want := specList(dnsBasePlan(o)), "lookup public quad9 149.112.112.112; lookup public quad9 149.112.112.112/doh; lookup public quad9 149.112.112.112/dot; lookup public quad9 9.9.9.9; lookup public quad9 9.9.9.9/doh; lookup public quad9 9.9.9.9/dot"; got != want {
+		t.Errorf("all dns:quad9:v4:\n got %s\nwant %s", got, want)
+	}
+	o = filterOpts(t, "dns:sys")
+	o.Prof = &Profile{Name: "all", DNS: allPublic, Transports: []string{"dot", "doh"}}
+	if got, want := specList(dnsBasePlan(o)), "canary system; lookup system"; got != want {
+		t.Errorf("all dns:sys:\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -145,6 +174,14 @@ func TestDependentPlan(t *testing.T) {
 		{"dns(TXT)", "canary lan 192.168.1.1; lookup lan 192.168.1.1 TXT; lookup stub 127.0.0.1 TXT; lookup tailnet 100.100.100.100 TXT"},
 		{"dns(NS,SOA):192.0.2.1", "lookup custom 192.0.2.1 NS; lookup custom 192.0.2.1 SOA"},
 		{"reach,dns(TXT):lan", "canary lan 192.168.1.1; icmp gateway 192.168.1.1; icmp gateway fe80::1; lookup lan 192.168.1.1 TXT"},
+		// transports: LAN, tailnet and stub resolvers speak udp and tcp, never dot/doh
+		{"dns:udp", "canary lan 192.168.1.1; lookup lan 192.168.1.1; lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
+		{"dns:tcp:lan", "lookup lan 192.168.1.1/tcp"},
+		{"dns:doh", ""},
+		{"dns:(dot,doh):lan", ""},
+		{"dns:1.1.1.1:dot", "lookup public cloudflare 1.1.1.1/dot"},
+		{"dns:9.9.9.10:doh", ""}, // no DoH endpoint known for it
+		{"dns:192.0.2.1:(udp,dot)", "lookup custom 192.0.2.1"},
 	}
 	for _, c := range cases {
 		if got := specList(dependentPlan(filterOpts(t, c.tok), ni)); got != c.want {

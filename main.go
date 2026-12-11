@@ -44,6 +44,8 @@ type Result struct {
 	Detail  string  `json:"detail,omitempty"`
 	Cmd     string  `json:"cmd,omitempty"`   // deeper-inspection hint, e.g. "dig @9.9.9.9 example.com"
 	QType   string  `json:"qtype,omitempty"` // dns: the record type asked, when dns(…) named types (also the last word of Name)
+	// dns: how a direct query travelled: udp | tcp | dot | doh; empty on the system path
+	Transport string `json:"transport,omitempty"`
 
 	Provider string `json:"-"` // the probe's provider word, for the defensive row filter (select.go)
 }
