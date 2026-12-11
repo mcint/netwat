@@ -158,11 +158,13 @@ phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
   dns            one phase            reach,dns     a list
   ..pub          up to and including  net..         from, onward
   dns..net       a range              info          alias for net
-  PHASES:F[:F…]  filter what runs     :quad9        a filter on every phase it fits
-  reach:4,dns:cf per-part filters     dns:9.9.9.10  an IP overrides the targets
+  PHASES:F[:F…]  ':' narrows          :quad9        a filter on every phase it fits
+  dns:(cf,q9)    alternatives         reach:v4,dns:cf  per-part filters
+  dns(HTTPS,TXT) record types         dns:9.9.9.10  an IP overrides the targets
   dns:github.com a name to resolve    dns+          on failure, rerun earlier phases
-  filters: quad9 q9 cloudflare cf google opendns ipify <captive name> · 4 v4 6 v6 ·
+  filters: quad9 q9 cloudflare cf google opendns ipify <captive name> · v4 v6 ·
            gw internet sys public lan ts stub os custom · tcp icmp captive lookup canary
+  types:   A AAAA HTTPS SVCB TXT MX NS CNAME SOA CAA (default: one A+AAAA lookup)
 
 commands
   (none)     every phase, profile quick

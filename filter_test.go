@@ -121,7 +121,7 @@ func TestDependentPlan(t *testing.T) {
 		{"reach:cf", ""},
 		{"dns", "canary lan 192.168.1.1; lookup lan 192.168.1.1; lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
 		{"dns:lan", "canary lan 192.168.1.1; lookup lan 192.168.1.1"},
-		{"dns:ts:stub", "lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
+		{"dns:(ts,stub)", "lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
 		{"dns:lookup:4", "lookup lan 192.168.1.1; lookup stub 127.0.0.1; lookup tailnet 100.100.100.100"},
 		// an override that is a known resolver keeps its class; others are custom or public
 		{"dns:192.168.1.1", "canary lan 192.168.1.1; lookup lan 192.168.1.1"},
