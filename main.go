@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ type Opts struct {
 	JSON     bool
 	V        int      // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
 	Verbose  bool     // V >= 1
+	Where    string   // Location helper policy: auto | new | always | never
 	Tags     []string // +NAME words: one-off notes on this run
 	Place    string   // --place=NAME: name the network this run was on
 	No6      bool     // -4: only IPv4
@@ -80,6 +82,13 @@ type Opts struct {
 	Settings *Settings
 	Raw      *rawLog
 }
+
+// optFlag: a flag whose value is optional; bare means "on".
+type optFlag struct{ v string }
+
+func (f *optFlag) String() string     { return f.v }
+func (f *optFlag) Set(v string) error { f.v = v; return nil }
+func (f *optFlag) IsBoolFlag() bool   { return true }
 
 type listFlag []string
 
@@ -117,6 +126,8 @@ func cli(args []string) int {
 		return runOUI(args)
 	case "place":
 		return runPlace(args)
+	case "config":
+		return runConfig(args)
 	case "version":
 		fmt.Printf("netcheck %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 		return 0
@@ -219,6 +230,7 @@ commands
   place save NAME   name this network (--last: the last logged one, no scan);  place list
   history diff [A] [B]   rows + raw command output that changed (default: last two runs)
   oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
+  config     every setting and the layer that set it;  config set KEY VALUE
   version
   <other>    runs netcheck-<other> from ~/.config/netcheck/libexec or PATH
 
@@ -236,7 +248,7 @@ flags
   -place NAME          name the network this run was on (see: place -h)
   -q, -[no-]quiet      hide the # command hints (NETCHECK_QUIET, "quiet": true); -hints still wins
   -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
-                       each also settable in ~/.config/netcheck/config.json and NETCHECK_<KEY>
+                       every --KEY is also NETCHECK_<KEY> and a key in the config file
                        precedence: built-in < config < env < flag
 
 exit: 0 ok · 1 warnings · 2 broken · 3 usage
@@ -256,24 +268,27 @@ func runCheck(cmd string, args []string) int {
 	var v countFlag
 	fs.Var(&v, "v", "")
 	fs.Var(&v, "verbose", "")
-	fs.DurationVar(&o.Timeout, "t", 2*time.Second, "")
-	fs.DurationVar(&o.Timeout, "timeout", 2*time.Second, "")
-	fs.BoolVar(&o.JSON, "json", false, "")
-	fs.BoolVar(&o.No6, "4", false, "")
-	fs.BoolVar(&o.No4, "6", false, "")
-	fs.BoolVar(&o.TCP, "tcp", false, "")
-	fs.BoolVar(&o.Explain, "explain", false, "")
+	fs.BoolVar(&o.JSON, "json", false, "") // per call by design: not a setting
+	only4, only6 := fs.Bool("4", false, ""), fs.Bool("6", false, "")
 	var names, servers listFlag
 	fs.Var(&names, "name", "")
 	fs.Var(&servers, "server", "")
 	// layered settings: --key / --no-key for switches, --key=VAL for strings
-	for _, k := range []string{"log", "hints", "color", "escalate", "quiet"} {
-		fs.Bool(k, false, "")
-		fs.Bool("no-"+k, false, "")
+	for _, x := range settingTable {
+		switch {
+		case x.Key == "name" || x.Key == "server" || x.Key == "verbose": // repeatable, above
+		case x.Kind == "bool" || x.Key == "color":
+			fs.Bool(x.Key, false, "")
+			fs.Bool("no-"+x.Key, false, "")
+		case x.Key == "where":
+			fs.Var(&optFlag{}, "where", "") // --where alone means always
+			fs.Bool("no-where", false, "")
+		default:
+			fs.String(x.Key, "", "")
+		}
 	}
-	for _, k := range []string{"profile", "order", "focus", "iface"} {
-		fs.String(k, "", "")
-	}
+	fs.String("t", "", "") // --timeout
+	fs.Var(&optFlag{}, "w", "")
 	fs.StringVar(&o.Place, "place", "", "")
 	fs.Bool("q", false, "")   // --quiet
 	fs.String("p", "", "")    // --profile
@@ -339,15 +354,24 @@ func runCheck(cmd string, args []string) int {
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch k := f.Name; k {
-		case "log", "hints", "color", "escalate", "quiet", "q":
-			if k == "q" {
-				k = "quiet"
+		case "q":
+			set.SetFlag("quiet", f.Value.String())
+		case "t":
+			set.SetFlag("timeout", f.Value.String())
+		case "w":
+			set.SetFlag("where", f.Value.String())
+		case "v", "verbose":
+			set.SetFlag("verbose", strconv.Itoa(min(int(v), 3)))
+		case "name":
+			set.SetFlag("name", names.String())
+		case "server":
+			set.SetFlag("server", servers.String())
+		default:
+			if _, ok := settingFor(k); ok {
+				set.SetFlag(k, f.Value.String())
+			} else if off, ok := strings.CutPrefix(k, "no-"); ok && f.Value.String() == "true" {
+				set.SetFlag(off, "off")
 			}
-			set.SetFlag(k, "on")
-		case "no-log", "no-hints", "no-color", "no-escalate", "no-quiet":
-			set.SetFlag(strings.TrimPrefix(k, "no-"), "off")
-		case "profile", "order", "focus", "iface":
-			set.SetFlag(k, f.Value.String())
 		case "p":
 			set.SetFlag("profile", f.Value.String())
 		case "i":
@@ -358,6 +382,30 @@ func runCheck(cmd string, args []string) int {
 			set.SetFlag("order", "arrival")
 		}
 	})
+
+	switch {
+	case *only4 && *only6:
+		fmt.Fprintln(os.Stderr, "netcheck: -4 and -6 are mutually exclusive")
+		return 3
+	case *only4:
+		set.SetFlag("family", "v4")
+	case *only6:
+		set.SetFlag("family", "v6")
+	}
+	if err := set.check(); err != nil {
+		fmt.Fprintln(os.Stderr, "netcheck:", termSafe(err.Error()))
+		return 3
+	}
+	if len(set.Unknown) > 0 {
+		fmt.Fprintf(os.Stderr, "netcheck: %s: unknown settings ignored: %s (see: netcheck config)\n", set.Path, termSafe(strings.Join(set.Unknown, " ")))
+	}
+	fam, _ := set.Str("family")
+	o.No4, o.No6 = fam == "v6", fam == "v4"
+	tmo, _ := set.Str("timeout")
+	o.Timeout, _ = time.ParseDuration(tmo)
+	o.TCP, _ = set.Bool("tcp")
+	o.Explain, _ = set.Bool("explain")
+	o.Where, _ = set.Str("where")
 
 	o.Sel = allPhases()
 	if phaseTok != "" {
@@ -380,10 +428,14 @@ func runCheck(cmd string, args []string) int {
 
 	names = append(listFlag(o.Sel.Names), names...) // hostname words (dns:github.com) are names
 	if len(names) == 0 {
-		names = listFlag{"example.com"}
+		names = set.List("name")
 	}
-	o.Names, o.Servers = names, servers
-	o.V = int(v)
+	if len(names) == 0 {
+		names = listFlag{builtinSettings["name"]}
+	}
+	o.Names, o.Servers = names, set.List("server")
+	lvl, _ := set.Str("verbose")
+	o.V, _ = strconv.Atoi(lvl)
 	o.Verbose = o.V >= 1
 	o.Profile, _ = set.Str("profile")
 	if o.Prof, err = resolveProfile(o.Profile, set.Profiles, o.No6); err != nil {
@@ -391,10 +443,6 @@ func runCheck(cmd string, args []string) int {
 		return 3
 	}
 	applyNo4(o.Prof, o.No4)
-	if o.No4 && o.No6 {
-		fmt.Fprintln(os.Stderr, "netcheck: -4 and -6 are mutually exclusive")
-		return 3
-	}
 
 	o.Order, _ = set.Str("order")
 	o.Log, _ = set.Bool("log")

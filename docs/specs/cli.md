@@ -38,7 +38,13 @@ Method: a Cartesian-product spec (`~/dev-llm/ClaudeCollab/methods/seed.md` §1),
 | env | `NETCHECK_<KEY>` | `NETCHECK_LOG=0`, `NETCHECK_PROFILE=all` |
 | flag | `--<key>` / `--no-<key>` | `--log`, `--no-log`, `--profile=quick` |
 
-`-vv` prints which layer set each effective value.
+`-vv` prints which layer set each effective value, and so does `netcheck config`.
+
+- **One table:** every key works in every layer. `--json`, `--place` and `+NAME` are the exceptions: they describe one call, not a preference.
+- **Keys:** `profile`, `timeout`, `family` (`-4`/`-6`), `name`, `server`, `tcp`, `escalate`, `where`, `log`, `order`, `verbose`, `hints`, `explain`, `quiet`, `color`, `focus`, `iface`.
+- **Mistakes are loud:** a value that can't be read is a usage error (exit 3) that names its layer. An unknown key in the file is reported on stderr and ignored, so an older netcheck can still read a newer file.
+- **No opinion:** leave the key out, set it to `null`, or leave the variable empty.
+- **Paths** have their own variables: `NETCHECK_DB`, `NETCHECK_OUI`, and `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`.
 
 ## Top-level defaults
 
@@ -320,6 +326,17 @@ Contrast (Record): local cache management, never logged.
 ### `history [-n N] [--by-net]` · `history diff [A] [B]`
 
 Contrast (Record): read-only, and never logged. `diff` defaults to the last two runs (A and B are run ids, or negative offsets such as `-1`). It shows a per-phase row diff that ignores ms jitter, plus a unified diff (stdlib Myers) of the raw outputs that changed. `-by-net` lists the most recent network first.
+
+### `config`
+
+| command | does |
+|---|---|
+| `config` | lists every setting: value, the layer that set it, and what it does |
+| `config get KEY` | prints just the value |
+| `config set KEY VALUE` · `config unset KEY` | changes one key in the file, and keeps the rest, including profiles and keys it doesn't know |
+| `config path` | prints the file's path |
+
+Contrast (Record): never logged.
 
 ### `place`: where am I, by network
 
