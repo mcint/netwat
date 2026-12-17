@@ -217,9 +217,16 @@ var migrations = [][]string{
 	{ // 4: 0.5.18 — one-off +tags on runs and networks
 		`CREATE TABLE IF NOT EXISTS tags(ts TEXT NOT NULL, net TEXT, run_id INTEGER, tag TEXT NOT NULL)`,
 	},
+	{ // 5: 0.5.22 — every location attempt, and whether a network travels
+		`CREATE TABLE IF NOT EXISTS fixes(ts TEXT NOT NULL, net TEXT, run_id INTEGER, tag TEXT,
+			lat REAL, lon REAL, acc REAL, ssid TEXT, err TEXT)`,
+		`ALTER TABLE nets ADD COLUMN metered INTEGER`,
+		`ALTER TABLE nets ADD COLUMN moves INTEGER`,
+	},
 }
 
-// afterMigration runs Go code once, after the migration to that version.
+// afterMigration runs Go code once for a database that passed that version,
+// when the schema is complete: the code is written against the newest one.
 var afterMigration = map[int]func(store) error{3: learnOldRuns}
 
 // openHistory opens the database, creating it private (0600) if needed,
@@ -255,7 +262,8 @@ func migrate(s store) error {
 	if len(rows) == 0 {
 		return errors.New("PRAGMA user_version returned nothing")
 	}
-	for v := int(colInt(rows[0]["user_version"])); v < len(migrations); v++ {
+	from := int(colInt(rows[0]["user_version"]))
+	for v := from; v < len(migrations); v++ {
 		var st []stmt
 		for _, q := range migrations[v] {
 			st = append(st, stmt{SQL: q})
@@ -264,9 +272,11 @@ func migrate(s store) error {
 		if err := s.Exec(st...); err != nil {
 			return fmt.Errorf("migration %d: %w", v+1, err)
 		}
+	}
+	for v := from; v < len(migrations); v++ {
 		if f := afterMigration[v+1]; f != nil {
 			if err := f(s); err != nil {
-				return fmt.Errorf("migration %d: %w", v+1, err)
+				return fmt.Errorf("after migration %d: %w", v+1, err)
 			}
 		}
 	}

@@ -407,9 +407,34 @@ Contrast (Record): names and learned networks live in `history.db`. `place` scan
 Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it (see Signing) and installs it in `~/.config/netcheck/libexec/`.
 - **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netcheck where` asks; `netcheck where --status` never does.
 - **Output:** `LAT LON ±METRES`, or `--json` with `lat`, `lon`, `acc`, and the `ssid` and `bssid` that the same permission unlocks.
-- **With `place`:** `place --where` adds a fix to the output, and `place save NAME --where` stores it with the network. It can't be combined with `--last` or `--run`, because the fix is for here and now. If no fix arrives, the name is still saved and the reason is printed.
-- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password) before every fix. The choice is compiled into the signed executable, so a caller can neither leave it out nor edit it. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
-- **Footprint:** unlike `place`, this asks Apple's location service, so it never runs as part of a check.
+- **With `place`:** `place --where`, `place save NAME --where` and `place +NAME --where` take a fix. It can't be combined with `--last` or `--run`, because the fix is for here and now. If no fix arrives, the name or tag is still saved and the reason is printed.
+- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password). Like ssh-agent, one approval lasts 5 minutes (`OPEN_FOR=SECONDS` at build time, 0 for every time), and ends early on sleep or screen lock. The running helper remembers it, so there's no file to forge; while it's open, other programs can ask too. `netcheck where --status` shows the time left. The choice is compiled into the signed executable, so a caller can neither leave it out nor edit it. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
+- **Footprint:** unlike `place`, this asks Apple's location service.
+
+**Policy:** the `where` setting decides when a check asks. Without the helper installed, nothing ever asks.
+
+| `where` | asks |
+|---|---|
+| `auto` (default) | once on each new network; on a hotspot, when the Mac has probably moved |
+| `new` | once on each new network, never on a hotspot |
+| `always` | on every whole run |
+| `never` | never |
+
+- **Once:** `-w` / `--where` asks now, whatever the policy; `--no-where` skips it; `--where=new` changes the policy for one run.
+- **It never holds up results.** It asks after the verdict is printed, and Ctrl-C skips it. The exit code doesn't depend on it.
+- **It only asks a person, when an answer is possible:** whole runs, at a terminal, with working internet. Scripts, cron, `--json`, single phases and broken networks never prompt.
+- **After a refusal** it leaves that network alone for 24 hours.
+- **"Probably moved"** on a hotspot: the Mac slept since the last fix, or 12 hours passed, and at least 30 minutes passed. Each re-test that finds the Mac in the same spot doubles that wait, up to a day; a move resets it. `-vv` prints the reason either way.
+
+**Hotspots** travel, so a fix taken on one is noted for that moment and its `+tags`, never saved with the network. A network counts as travelling when, in this order:
+1. you said so: `place save NAME --moves`, or `--stays` for the opposite;
+2. its fixes are more than 2 km apart;
+3. it uses the iPhone hotspot range, `172.20.10.0/28`;
+4. macOS marks the interface `EXPENSIVE` (`ifconfig -v`), which is its own hotspot and metered detection.
+
+A hotspot's vendor prefix is no help, because phones use private MACs.
+
+**Near:** a fix within 250 m of a named place's location, or of an earlier fix that had a `+tag`, says so: `near +ikea`.
 
 ## Signing (macOS): `tools/localsign/localsign.sh`
 
@@ -451,6 +476,8 @@ Gives each app its own lasting identity on this Mac, with no Apple account. macO
 | `netcheck-where` helper app, `place --where` | done (0.5.16) |
 | `+NAME` tags | done (0.5.18) |
 | `localsign.sh`, Touch ID sign-off in the helper | done (0.5.19) |
+| `config`, every setting in every layer | done (0.5.21) |
+| `where` policy, hotspot detection, 5-minute sign-off | done (0.5.22) |
 | gorun single-file bundle, `--self-test` | done (0.5.17) |
 | IP range tinting | concept |
 

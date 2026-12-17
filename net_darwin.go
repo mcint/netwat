@@ -55,6 +55,13 @@ func platformNet(ctx context.Context, ni *NetInfo, verbose bool) {
 		}
 	}()
 	wg.Wait()
+	phys := ni.GW4If
+	if (phys == "" || isTunnel(phys)) && ni.DHCP != nil {
+		phys = ni.DHCP.Iface
+	}
+	if phys != "" {
+		ni.Metered = expensiveIf(sh(ctx, "ifconfig", "-v", phys))
+	}
 }
 
 var arpRe = regexp.MustCompile(` at ([0-9a-fA-F:]{11,17}) `)

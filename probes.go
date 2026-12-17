@@ -630,6 +630,7 @@ type NetInfo struct {
 	DHCP                          *DHCP
 	ResolvConf, Search, DNSLines  []string
 	Tailnet, WSL                  bool
+	Metered                       bool // macOS marks the physical interface expensive: a hotspot, usually
 }
 
 var (

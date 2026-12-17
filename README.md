@@ -41,11 +41,11 @@ netcheck place save home    # name it (--last: the last logged network, no scan)
 netcheck history diff       # what changed between the last two runs, rows and raw command output
 ```
 
-**Settings** resolve as built-in < `~/.config/netcheck/config.json` < `NETCHECK_<KEY>` < flag, and every layer can switch a setting either way (`"log": false`, `NETCHECK_LOG=1`, `--no-log`). Logging is on by default and goes to `~/.local/state/netcheck/history.db` (`$NETCHECK_DB` overrides it). Named profiles go in `config.json` under `profiles` (schema in the spec). Exit codes: 0 ok, 1 warn, 2 broken, 3 usage.
+**Settings** resolve as built-in < `~/.config/netcheck/config.json` < `NETCHECK_<KEY>` < flag, and every layer can switch a setting either way (`"log": false`, `NETCHECK_LOG=1`, `--no-log`). `netcheck config` lists them all, and `netcheck config set KEY VALUE` changes one. Logging is on by default and goes to `~/.local/state/netcheck/history.db` (`$NETCHECK_DB` overrides it). Named profiles go in `config.json` under `profiles` (schema in the spec). Exit codes: 0 ok, 1 warn, 2 broken, 3 usage.
 
 ## Location (macOS, optional)
 
-`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. The helper asks for Touch ID before every fix, because any program running as you can start it. Run `tools/localsign/localsign.sh new netcheck-where` once first, so macOS keeps the permission across rebuilds. Without it, `place` works from the network alone.
+`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. The helper asks for Touch ID, good for 5 minutes, because any program running as you can start it. Once it's installed, checks ask once on each new network, and on a hotspot when you've probably moved. Change that with `netcheck config set where new|always|never`, or ask now with `netcheck -w`. Run `tools/localsign/localsign.sh new netcheck-where` once first, so macOS keeps the permission across rebuilds. Without it, `place` works from the network alone.
 
 ## Extending
 

@@ -400,7 +400,7 @@ func TestPlaceWhere(t *testing.T) {
 	isolate(t)
 	at(t, homeFP())
 	fakeWhere(t, `echo '{"lat":37.76,"lon":-122.41,"acc":65,"ssid":"TestNet"}'`)
-	if out := mustPlace(t, "save", "home", "--where"); !strings.Contains(out, "37.76000,-122.41000 ±65m") {
+	if out := mustPlace(t, "save", "home", "--where"); !strings.Contains(out, "37.76000,-122.41000 ±65m") || !strings.Contains(out, "saved with this network") {
 		t.Errorf("save --where: %s", out)
 	}
 	if out := mustPlace(t, "-v"); !strings.Contains(out, "37.76000,-122.41000") || !strings.Contains(out, "TestNet") {

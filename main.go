@@ -246,6 +246,7 @@ flags
   -json                JSON lines, then a summary record
   -explain             print each row's deeper command on its own line
   -place NAME          name the network this run was on (see: place -h)
+  -w, -where[=POLICY]  ask the Location helper now, or auto|new|always|never (-no-where)
   -q, -[no-]quiet      hide the # command hints (NETCHECK_QUIET, "quiet": true); -hints still wins
   -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
                        every --KEY is also NETCHECK_<KEY> and a key in the config file
@@ -578,6 +579,11 @@ func check(o *Opts) int {
 		pr.placeNotes = append(pr.placeNotes, notes...)
 	}
 	pr.summary(v, len(results), dur, ni, logPath)
+	out := io.Writer(os.Stdout)
+	if o.JSON {
+		out = os.Stderr
+	}
+	whereRun(ctx, out, o, ni, v, logPath != "")
 	return v.exit
 }
 
