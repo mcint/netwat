@@ -162,7 +162,8 @@ type knownNet struct {
 	Key, Place  string
 	First, Last time.Time
 	Runs        int64
-	Fix         *locFix // saved with --where
+	Fix         *locFix   // saved with --where
+	Tags        []tagNote // newest first
 }
 
 // locFix is one answer from the netcheck-where helper.
@@ -300,6 +301,10 @@ func loadNets(s store) ([]knownNet, error) {
 	if err != nil {
 		return nil, err
 	}
+	tags, err := loadTags(s)
+	if err != nil {
+		return nil, err
+	}
 	by := map[string][]string{}
 	for _, d := range devs {
 		by[colStr(d["key"])] = append(by[colStr(d["key"])], colStr(d["mac"]))
@@ -312,6 +317,7 @@ func loadNets(s store) ([]knownNet, error) {
 		if r["lat"] != nil {
 			k.Fix = &locFix{Lat: colFloat(r["lat"]), Lon: colFloat(r["lon"]), Acc: colFloat(r["acc"]), SSID: colStr(r["ssid"])}
 		}
+		k.Tags = tags[k.Key]
 		k.First, _ = time.Parse(time.RFC3339Nano, colStr(r["first"]))
 		k.Last, _ = time.Parse(time.RFC3339Nano, colStr(r["last"]))
 		out = append(out, k)
@@ -326,14 +332,110 @@ type placeMatch struct {
 	Inferred bool   // not by a strong ID: printed with ~
 	Why      string // the evidence, in words
 	Net      *knownNet
+	Tags     []string // fresh one-off tags on this network, newest first, without "+"
 }
 
-// label is the simple form's name: "home", "~home" or "".
+// label is what the simple form prints before the ID: "home", "~home",
+// "home +party", "+cafe" or "".
 func (m placeMatch) label() string {
+	var ws []string
 	if m.Name != "" && m.Inferred {
-		return "~" + m.Name
+		ws = append(ws, "~"+m.Name)
+	} else if m.Name != "" {
+		ws = append(ws, m.Name)
 	}
-	return m.Name
+	for _, t := range m.Tags {
+		ws = append(ws, "+"+t)
+	}
+	return strings.Join(ws, " ")
+}
+
+// ---------------------------------------------------------------- tags
+
+// tagFresh: how long a one-off tag keeps describing the network it was put on.
+const tagFresh = 12 * time.Hour
+
+type tagNote struct {
+	Tag string
+	At  time.Time
+}
+
+func loadTags(s store) (map[string][]tagNote, error) {
+	rows, err := s.Query("SELECT net, tag, ts FROM tags ORDER BY rowid DESC")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]tagNote{}
+	for _, r := range rows {
+		at, _ := time.Parse(time.RFC3339Nano, colStr(r["ts"]))
+		out[colStr(r["net"])] = append(out[colStr(r["net"])], tagNote{colStr(r["tag"]), at})
+	}
+	return out, nil
+}
+
+// freshTags: distinct tags put on the network within tagFresh, newest first.
+func freshTags(ts []tagNote, now time.Time) (out []string) {
+	for _, t := range ts {
+		if now.Sub(t.At) < tagFresh && !slices.Contains(out, t.Tag) {
+			out = append(out, t.Tag)
+		}
+	}
+	return out
+}
+
+// parseTags checks +NAME words and returns the names.
+func parseTags(words []string) ([]string, error) {
+	var out []string
+	for _, w := range words {
+		name := strings.TrimPrefix(w, "+")
+		if err := validPlace(name); err != nil {
+			return nil, fmt.Errorf("tag %s: %w", w, err)
+		}
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// addTags notes tags on a network; run 0 means none. The network is learned
+// too, so a weak ID still shows up in place list.
+func addTags(s store, fp netFP, run int64, at time.Time, tags []string) error {
+	var st []stmt
+	if fp.id() != "none" {
+		st = learnStmts(netFP{MAC: fp.MAC, GW: fp.GW, LAN: fp.LAN, DHCP: fp.DHCP, Domain: fp.Domain}, at, 0)
+	}
+	var ref any
+	if run > 0 {
+		ref = run
+	}
+	for _, t := range tags {
+		st = append(st, stmt{"INSERT INTO tags(ts, net, run_id, tag) VALUES(?, ?, ?, ?)",
+			[]any{at.Format(time.RFC3339Nano), fp.id(), ref, t}})
+	}
+	return s.Exec(st...)
+}
+
+// tagRun: `netcheck +cafe`. Never changes the verdict or exit code.
+func tagRun(o *Opts, ni *NetInfo, logged bool) []string {
+	fp := fingerprint(ni, rawNeighs(o.Raw))
+	if ni == nil {
+		fp = placeScan()
+	}
+	if fp.id() == "none" && !logged {
+		return []string{"no network to tag"}
+	}
+	s, err := openHistory(dbPath())
+	if err != nil {
+		return []string{err.Error()}
+	}
+	defer s.Close()
+	run := int64(0)
+	if logged {
+		run, _ = resolveRun(s, "-1")
+	}
+	if err := addTags(s, fp, run, time.Now(), o.Tags); err != nil {
+		return []string{err.Error()}
+	}
+	return nil // the footer shows them
 }
 
 const minSharedDevs = 2
@@ -391,6 +493,7 @@ func matchPlace(nets []knownNet, fp netFP) placeMatch {
 	for i := range nets {
 		if nets[i].Key == id {
 			m.Net = &nets[i]
+			m.Tags = freshTags(nets[i].Tags, time.Now())
 		}
 	}
 	if m.Net != nil && m.Net.Place != "" {
@@ -491,7 +594,7 @@ func savePlace(s store, fp netFP, name string, add, force bool) ([]string, error
 		name = others[0].Place // keep the spelling in use
 	}
 	if fp.LAN == "172.20.10.0/28" {
-		notes = append(notes, "this looks like a phone hotspot: the name will travel with the phone")
+		notes = append(notes, "this looks like a phone hotspot: the name will travel with the phone (one-off instead: netcheck place +"+name+")")
 	}
 	if !strongID(id) {
 		notes = append(notes, "weak ID (gateway MAC unknown): matches will show as ~"+name)
@@ -587,7 +690,8 @@ func nameRun(o *Opts, ni *NetInfo) (place string, notes []string) {
 const placeUsage = `usage: netcheck place [-v | --json]            one line: NAME ID, or just the ID if unnamed
        netcheck place save NAME [--last | --run REF] [--add] [--force]
        netcheck place [save NAME] --where      also ask the Location helper (helper/where/build.sh)
-       netcheck place list | rename OLD NEW | forget NAME
+       netcheck place +NAME [--last | --run REF]   one-off tag: where you are this time
+       netcheck place list | rename OLD NEW | forget NAME | forget +NAME
        netcheck --place=NAME                   run the checks, then name the network
 exit: 0 named · 1 unnamed or refused · 2 no network · 3 usage
 `
@@ -627,12 +731,27 @@ func placeCmd(w io.Writer, args []string) int {
 		}
 		pos, args = append(pos, rest[0]), rest[1:]
 	}
-	sub := ""
-	if len(pos) > 0 {
+	sub, tagging := "", len(pos) > 0 && strings.HasPrefix(pos[0], "+")
+	var tags []string
+	if tagging {
+		var err error
+		for _, w := range pos {
+			if !strings.HasPrefix(w, "+") {
+				return usageErr("tags stand alone: netcheck place +NAME …")
+			}
+		}
+		if tags, err = parseTags(pos); err != nil {
+			return usageErr(err.Error())
+		}
+		sub, pos = "tag", nil
+	} else if len(pos) > 0 {
 		sub, pos = pos[0], pos[1:]
+		if sub == "tag" {
+			sub = "tag " // not a word: tags are written +NAME
+		}
 	}
-	saveFlags := *last || *run != "" || *add || *force
-	if want, ok := map[string]int{"": 0, "list": 0, "save": 1, "forget": 1, "rename": 2}[sub]; !ok {
+	saveFlags := (*last || *run != "") && sub != "tag" || *add || *force
+	if want, ok := map[string]int{"": 0, "tag": 0, "list": 0, "save": 1, "forget": 1, "rename": 2}[sub]; !ok {
 		return usageErr(fmt.Sprintf("unknown subcommand %q", sub))
 	} else if len(pos) != want || (saveFlags && sub != "save") {
 		return usageErr("wrong arguments for place " + sub)
@@ -654,7 +773,7 @@ func placeCmd(w io.Writer, args []string) int {
 
 	var s store
 	var err error
-	if _, serr := os.Stat(dbPath()); serr == nil || sub == "save" || sub == "list" {
+	if _, serr := os.Stat(dbPath()); serr == nil || sub == "save" || sub == "list" || sub == "tag" {
 		if s, err = openHistory(dbPath()); err != nil {
 			fmt.Fprintln(os.Stderr, "netcheck: place:", err)
 			if sub != "" {
@@ -685,6 +804,20 @@ func placeCmd(w io.Writer, args []string) int {
 		if s == nil {
 			return fail(fmt.Errorf("no place named %s", pos[0]))
 		}
+		if tag, ok := strings.CutPrefix(pos[0], "+"); ok && sub == "forget" {
+			rows, err := s.Query("SELECT count(*) AS n FROM tags WHERE tag = ? COLLATE NOCASE", tag)
+			if err != nil {
+				return fail(err)
+			}
+			if colInt(rows[0]["n"]) == 0 {
+				return fail(fmt.Errorf("no tag %s", pos[0]))
+			}
+			if err := s.Exec(stmt{"DELETE FROM tags WHERE tag = ? COLLATE NOCASE", []any{tag}}); err != nil {
+				return fail(err)
+			}
+			fmt.Fprintf(w, "forgot %s\n", pos[0])
+			return 0
+		}
 		to := ""
 		if sub == "rename" {
 			to = pos[1]
@@ -697,6 +830,25 @@ func placeCmd(w io.Writer, args []string) int {
 		} else {
 			fmt.Fprintf(w, "renamed %s → %s\n", pos[0], to)
 		}
+		return 0
+	case "tag":
+		fp, at, id := netFP{}, time.Now(), int64(0)
+		if *run != "" {
+			if id, err = resolveRun(s, *run); err != nil {
+				return fail(err)
+			}
+			fp, _ = runNet(s, *run) // a run without an identifiable network can still be tagged
+			if rows, err := s.Query("SELECT ts FROM runs WHERE id = ?", id); err == nil && len(rows) == 1 {
+				at, _ = time.Parse(time.RFC3339Nano, colStr(rows[0]["ts"]))
+			}
+		} else if fp = placeScan(); fp.id() == "none" {
+			fmt.Fprintln(w, "netcheck place: no network to tag")
+			return 2
+		}
+		if err := addTags(s, fp, id, at, tags); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(w, "tagged +%s  %s\n", strings.Join(tags, " +"), termSafe(fp.id()))
 		return 0
 	case "save":
 		var fp netFP
@@ -792,7 +944,7 @@ func relabel(s store, from, to string) error {
 func writePlace(w io.Writer, fp netFP, m placeMatch, here *locFix, verbose, asJSON bool) {
 	if asJSON {
 		out := map[string]any{"place": m.Name, "inferred": m.Inferred, "why": m.Why, "id": fp.id(), "strong": strongID(fp.id()),
-			"mac": fp.MAC, "gateway": fp.GW, "lan": fp.LAN, "dhcp": fp.DHCP, "domain": fp.Domain, "devices": append([]string{}, fp.Devs...)}
+			"mac": fp.MAC, "gateway": fp.GW, "lan": fp.LAN, "dhcp": fp.DHCP, "domain": fp.Domain, "devices": append([]string{}, fp.Devs...), "tags": append([]string{}, m.Tags...)}
 		if m.Net != nil {
 			out["runs"], out["first"], out["last"] = m.Net.Runs, m.Net.First, m.Net.Last
 			if f := m.Net.Fix; f != nil {
@@ -830,10 +982,29 @@ func writePlace(w io.Writer, fp netFP, m placeMatch, here *locFix, verbose, asJS
 		if k.Fix != nil {
 			row("saved at", k.Fix.String())
 		}
+		row("tagged", tagCounts(k.Tags))
 	}
 	if m.Name == "" {
 		row("name it", "netcheck place save NAME")
 	}
+}
+
+// tagCounts: "+cafe×3 +airport", newest first.
+func tagCounts(ts []tagNote) string {
+	var order []string
+	n := map[string]int{}
+	for _, t := range ts {
+		if n[t.Tag]++; n[t.Tag] == 1 {
+			order = append(order, t.Tag)
+		}
+	}
+	for i, t := range order {
+		order[i] = "+" + t
+		if n[t] > 1 {
+			order[i] += fmt.Sprintf("×%d", n[t])
+		}
+	}
+	return strings.Join(order, " ")
 }
 
 func writePlaces(w io.Writer, nets []knownNet, asJSON bool) {
@@ -841,7 +1012,7 @@ func writePlaces(w io.Writer, nets []knownNet, asJSON bool) {
 		enc := json.NewEncoder(w)
 		for _, k := range nets {
 			_ = enc.Encode(map[string]any{"place": k.Place, "id": k.Key, "gateway": k.GW, "lan": k.LAN, "dhcp": k.DHCP,
-				"domain": k.Domain, "devices": len(k.Devs), "runs": k.Runs, "first": k.First, "last": k.Last})
+				"domain": k.Domain, "devices": len(k.Devs), "runs": k.Runs, "first": k.First, "last": k.Last, "tags": tagCounts(k.Tags)})
 		}
 		return
 	}
@@ -851,7 +1022,11 @@ func writePlaces(w io.Writer, nets []knownNet, asJSON bool) {
 	}
 	fmt.Fprintf(w, "%-14s %-22s %-18s %-16s %4s %4s  %s\n", "place", "id", "lan", "domain", "devs", "runs", "last")
 	for _, k := range nets {
-		fmt.Fprintf(w, "%-14s %-22s %-18s %-16s %4d %4d  %s\n", trunc(orDash(k.Place), 14), termSafe(k.Key), orDash(k.LAN),
+		l := fmt.Sprintf("%-14s %-22s %-18s %-16s %4d %4d  %s", trunc(orDash(k.Place), 14), termSafe(k.Key), orDash(k.LAN),
 			trunc(orDash(termSafe(k.Domain)), 16), len(k.Devs), k.Runs, k.Last.Local().Format("2006-01-02 15:04"))
+		if t := tagCounts(k.Tags); t != "" {
+			l += "  " + t
+		}
+		fmt.Fprintln(w, l)
 	}
 }

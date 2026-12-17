@@ -53,11 +53,12 @@ type Result struct {
 type Opts struct {
 	Timeout  time.Duration
 	JSON     bool
-	V        int    // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
-	Verbose  bool   // V >= 1
-	Place    string // --place=NAME: name the network this run was on
-	No6      bool   // -4: only IPv4
-	No4      bool   // -6: only IPv6
+	V        int      // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
+	Verbose  bool     // V >= 1
+	Tags     []string // +NAME words: one-off notes on this run
+	Place    string   // --place=NAME: name the network this run was on
+	No6      bool     // -4: only IPv4
+	No4      bool     // -6: only IPv6
 	TCP      bool
 	Log      bool
 	Color    bool
@@ -97,6 +98,12 @@ func cli(args []string) int {
 			args[0] = "help"
 		}
 		cmd, args = splitCommand(args) // the command word may follow flags
+		var tags []string
+		for strings.HasPrefix(cmd, "+") { // ... and +tags
+			tags = append(tags, cmd)
+			cmd, args = splitCommand(args)
+		}
+		args = append(tags, args...)
 	}
 	if _, ok, _ := parseSelection(cmd); ok {
 		return runCheck("phases", append([]string{cmd}, args...))
@@ -208,6 +215,7 @@ commands
   help select  selection grammar with worked examples (shell-safe first)
   history    summarize logged runs (-n N, -by-net)
   place      which known network is this? one line: NAME ID (ID alone if unnamed)
+  +NAME      tag this run with where you are, one-off (place +NAME: tag without checks)
   place save NAME   name this network (--last: the last logged one, no scan);  place list
   history diff [A] [B]   rows + raw command output that changed (default: last two runs)
   oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
@@ -305,10 +313,17 @@ func runCheck(cmd string, args []string) int {
 				continue
 			}
 		}
+		if args = rest[1:]; strings.HasPrefix(rest[0], "+") { // +cafe: a one-off tag, never a hostname
+			o.Tags = append(o.Tags, rest[0])
+			continue
+		}
 		names = append(names, rest[0])
-		args = rest[1:]
 	}
 	names = append(names, tail...)
+	if o.Tags, err = parseTags(o.Tags); err != nil {
+		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		return 3
+	}
 	if *phasesFlag != "" {
 		phaseTok = *phasesFlag
 	}
@@ -504,10 +519,15 @@ func check(o *Opts) int {
 	if o.Log {
 		logPath = saveRun(view, ni, results, v, dur)
 	}
+	if len(o.Tags) > 0 {
+		pr.placeNotes = tagRun(o, ni, logPath != "")
+	}
 	if o.Place == "" {
 		pr.place = placeOfRun(o, ni)
 	} else {
-		pr.place, pr.placeNotes = nameRun(o, ni)
+		var notes []string
+		pr.place, notes = nameRun(o, ni)
+		pr.placeNotes = append(pr.placeNotes, notes...)
 	}
 	pr.summary(v, len(results), dur, ni, logPath)
 	return v.exit

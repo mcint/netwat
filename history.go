@@ -214,6 +214,9 @@ var migrations = [][]string{
 		`CREATE TABLE IF NOT EXISTS net_devs(key TEXT NOT NULL, mac TEXT NOT NULL, n INTEGER, last TEXT,
 			PRIMARY KEY(key, mac)) WITHOUT ROWID`,
 	},
+	{ // 4: 0.5.18 — one-off +tags on runs and networks
+		`CREATE TABLE IF NOT EXISTS tags(ts TEXT NOT NULL, net TEXT, run_id INTEGER, tag TEXT NOT NULL)`,
+	},
 }
 
 // afterMigration runs Go code once, after the migration to that version.
@@ -461,6 +464,12 @@ func historyCmd(w io.Writer, args []string) int {
 		}
 		return 0
 	}
+	runTags := map[int64]string{}
+	if rows, err := s.Query("SELECT run_id, tag FROM tags WHERE run_id IS NOT NULL ORDER BY rowid"); err == nil {
+		for _, r := range rows {
+			runTags[colInt(r["run_id"])] += "  +" + colStr(r["tag"])
+		}
+	}
 	for _, rr := range recs {
 		note := ""
 		if len(rr.Notes) > 0 {
@@ -470,8 +479,8 @@ func historyCmd(w io.Writer, args []string) int {
 		for c, v := range dnsMS(rr.Results) {
 			dm[c] = []float64{v}
 		}
-		fmt.Fprintf(w, "%s  %-18s exit %d  %-40s %s\n", rr.TS.Format("01-02 15:04"), trunc(rr.NetID, 18),
-			rr.Exit, trunc(note, 40), medians(dm))
+		fmt.Fprintf(w, "%s  %-18s exit %d  %-40s %s%s\n", rr.TS.Format("01-02 15:04"), trunc(rr.NetID, 18),
+			rr.Exit, trunc(note, 40), medians(dm), runTags[rr.ID])
 	}
 	return 0
 }

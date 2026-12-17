@@ -432,3 +432,59 @@ func TestPlaceWhereUnavailable(t *testing.T) {
 		t.Errorf("no helper: say how to get it: %s", out)
 	}
 }
+
+// +NAME is a note on this time, not on the network: the tethering case.
+func TestTags(t *testing.T) {
+	isolate(t)
+	phone := netFP{MAC: "02:00:00:00:00:64", LAN: "172.20.10.0/28", GW: "172.20.10.1"}
+	at(t, phone)
+	mustPlace(t, "+cafe")
+	if out, code := placeOut(t); out != "+cafe mac:"+phone.MAC+"\n" || code != 1 {
+		t.Errorf("tagged but unnamed stays exit 1: %q exit %d", out, code)
+	}
+	mustPlace(t, "save", "phone")
+	mustPlace(t, "+train", "+cafe")
+	if out := mustPlace(t); out != "phone +cafe +train mac:"+phone.MAC+"\n" {
+		t.Errorf("name, fresh tags, ID last: %q", out)
+	}
+	if out := mustPlace(t, "list"); !strings.Contains(out, "+cafe×2 +train") {
+		t.Errorf("list counts tags:\n%s", out)
+	}
+	// a tag may repeat a place's name on another network: nothing to conflict with
+	at(t, homeFP())
+	mustPlace(t, "+phone")
+	mustPlace(t, "forget", "+CAFE")
+	at(t, phone)
+	if out := mustPlace(t); strings.Contains(out, "cafe") || !strings.Contains(out, "+train") {
+		t.Errorf("after forget: %q", out)
+	}
+	if _, code := placeOut(t, "forget", "+cafe"); code != 1 {
+		t.Errorf("forgetting an unknown tag: exit %d", code)
+	}
+	for _, bad := range [][]string{{"+"}, {"+a b"}, {"+x", "save", "y"}, {"+x", "--add"}, {"tag"}} {
+		if _, code := placeOut(t, bad...); code != 3 {
+			t.Errorf("%q: exit %d, want 3", bad, code)
+		}
+	}
+	old := []tagNote{{"new", time.Now()}, {"old", time.Now().Add(-13 * time.Hour)}}
+	if got := freshTags(old, time.Now()); !reflect.DeepEqual(got, []string{"new"}) {
+		t.Errorf("tags go stale: %v", got)
+	}
+}
+
+func TestTagRuns(t *testing.T) {
+	isolate(t)
+	logRun(t, macHome, "192.168.1.9/24", "192.168.1.1", "Home", "")
+	logRun(t, macOffice, "10.2.0.9/16", "10.2.0.1", "corp.example", "")
+	at(t, netFP{})
+	mustPlace(t, "+visit", "--run", "1")
+	if out, _ := historyOut(t); strings.Count(out, "+visit") != 1 || !strings.Contains(strings.SplitN(out, "\n", 2)[0], "+visit") {
+		t.Errorf("the tag belongs to run 1:\n%s", out)
+	}
+	if out := mustPlace(t, "list"); !strings.Contains(out, "+visit") {
+		t.Errorf("list:\n%s", out)
+	}
+	if _, code := placeOut(t, "+x"); code != 2 {
+		t.Errorf("no network: exit %d, want 2", code)
+	}
+}

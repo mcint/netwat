@@ -361,6 +361,18 @@ When the default route is a tunnel (a VPN or exit node), the DHCP interface and 
 
 A name is one word (letters, digits, `.`, `_`, `-`), compared case-insensitively. A place can have several networks.
 
+**Tags** are for one-offs: `+NAME` notes where you are *this time*, without naming the network. Tethering is the main case, since a phone's network is wherever the phone is.
+
+| command | does |
+|---|---|
+| `netcheck +cafe` (any check: `dns +cafe`) | runs the checks, and tags that run |
+| `place +cafe` | tags this network now, with no checks (`--last` / `--run REF` tag a past run instead) |
+| `place forget +cafe` | removes the tag everywhere |
+
+- **Advisory:** a tag is never checked for conflicts, never used for matching, and doesn't change exit codes. Several can be added.
+- **Shown** between the name and the ID while it is fresh, which means 12 hours on the same network: `+cafe mac:…`, or `home +party mac:…`. The ID stays last. `history` shows each run's tags, and `place list` counts them per network.
+- **Not escalation:** `+` in front of a word tags, `+` after a selection escalates (`dns+ +cafe` does both).
+
 **Conflicts** are refused (exit 1), with the evidence and the flag that overrides:
 - **The name is in use** for another network: `--add` makes this a second network of that place.
 - **This network has another name**, or its devices belong to another place: `--force`.
@@ -375,12 +387,27 @@ Contrast (Record): names and learned networks live in `history.db`. `place` scan
 
 ### `where` (plugin `netcheck-where`)
 
-Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it ad hoc (or with `$SIGN_ID`) and installs it in `~/.config/netcheck/libexec/`.
+Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it (see Signing) and installs it in `~/.config/netcheck/libexec/`.
 - **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netcheck where` asks; `netcheck where --status` never does.
 - **Output:** `LAT LON ±METRES`, or `--json` with `lat`, `lon`, `acc`, and the `ssid` and `bssid` that the same permission unlocks.
 - **With `place`:** `place --where` adds a fix to the output, and `place save NAME --where` stores it with the network. It can't be combined with `--last` or `--run`, because the fix is for here and now. If no fix arrives, the name is still saved and the reason is printed.
-- **Who can use the grant:** any program running as you. The helper can't tell netcheck from another caller: that check needs a real signing identity on both sides (`$SIGN_ID`), which an ad-hoc build doesn't have. Granting it is like granting Location to your terminal, so skip it if that's too broad; `place` doesn't need it. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
+- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password) before every fix. The setting is sealed in the signed app, not a flag a caller could leave out. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
 - **Footprint:** unlike `place`, this asks Apple's location service, so it never runs as part of a check.
+
+## Signing (macOS): `tools/localsign.sh`
+
+Gives each app its own lasting identity on this Mac, with no Apple account. macOS ties a permission to the app's signature: an ad-hoc signature changes with every build, so every rebuild asks again, while a certificate's doesn't.
+
+| command | does |
+|---|---|
+| `localsign.sh new APP` | creates a self-signed code-signing certificate for APP |
+| `localsign.sh sign APP PATH [codesign flags]` | signs with it |
+| `localsign.sh list` · `lock` | shows the identities · locks now |
+
+- **Sign-off, like ssh-agent:** the keys live in their own keychain with its own password. It unlocks when you sign and locks itself after 5 minutes (`LOCALSIGN_TTL` seconds) or on sleep. Keys can't be exported from it.
+- **No CA:** one self-signed certificate per app needs no trust change. A local CA would need to be trusted for code signing on this Mac before `codesign` accepts its certificates (measured on macOS 15.8), and would add a key that can mint identities for any app. It would only pay off for a rule that covers "all my apps" at once.
+- **What it doesn't do:** it doesn't satisfy Gatekeeper on other Macs, and it can't pre-approve permission prompts. macOS still asks once per app.
+- `helper/where/build.sh` uses the `netcheck-where` identity when it exists, else `$SIGN_ID`, else an ad-hoc signature.
 
 ## Single-file distribution (gorun)
 
@@ -405,6 +432,8 @@ Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `
 | interface filter `-i` | done (0.5.2) |
 | `place`: learned networks, names, conflicts, inference | done (0.5.15) |
 | `netcheck-where` helper app, `place --where` | done (0.5.16) |
+| `+NAME` tags | done (0.5.18) |
+| `localsign.sh`, Touch ID sign-off in the helper | done (0.5.19) |
 | gorun single-file bundle, `--self-test` | done (0.5.17) |
 | IP range tinting | concept |
 
