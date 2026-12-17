@@ -216,3 +216,31 @@ func TestForgetDropsLocations(t *testing.T) {
 		t.Errorf("a forgotten spot must not come back: %s", out)
 	}
 }
+
+// On a network that stays put, a tagged fix is also saved with the network.
+// Forgetting the tag takes that copy too, unless the network has a name to keep it.
+func TestForgetTagDropsNetworkCopy(t *testing.T) {
+	isolate(t)
+	fakeWhere(t, `echo '{"lat":37.831234567890123,"lon":-122.29,"acc":40,"ssid":"TestNet"}'`)
+	at(t, homeFP())
+	mustPlace(t, "+friend", "--where")
+	at(t, officeFP())
+	mustPlace(t, "save", "office")
+	mustPlace(t, "+friend", "--where")
+	out := mustPlace(t, "forget", "+friend")
+	if !strings.Contains(out, "office still has") {
+		t.Errorf("a kept copy must be mentioned: %s", out)
+	}
+	if got := mustPlace(t, "--json"); !strings.Contains(got, `"lat":37.83`) {
+		t.Errorf("the named network keeps its location: %s", got)
+	}
+	at(t, homeFP())
+	if got, _ := placeOut(t, "--json"); strings.Contains(got, "37.83") || strings.Contains(got, "TestNet") {
+		t.Errorf("the unnamed network must not keep the copy: %s", got)
+	}
+	mustPlace(t, "forget", "office")
+	at(t, officeFP())
+	if got, _ := placeOut(t, "--json"); strings.Contains(got, "37.83") {
+		t.Errorf("forgetting the name drops the rest: %s", got)
+	}
+}

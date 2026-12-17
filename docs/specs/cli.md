@@ -384,7 +384,7 @@ A name is one word (letters, digits, `.`, `_`, `-`), compared case-insensitively
 |---|---|
 | `netcheck +cafe` (any check: `dns +cafe`) | runs the checks, and tags that run |
 | `place +cafe` | tags this network now, with no checks (`--last` / `--run REF` tag a past run instead) |
-| `place forget +cafe` | removes the tag everywhere, and the locations only it was given to |
+| `place forget +cafe` | removes the tag everywhere, and the locations only it was given to. A named network keeps its own copy, and the output says so |
 
 - **Advisory:** a tag is never checked for conflicts, never used for matching, and doesn't change exit codes. Several can be added.
 - **Shown** between the name and the ID while it is fresh, which means 12 hours on the same network: `+cafe mac:…`, or `home +party mac:…`. The ID stays last. `history` shows each run's tags, and `place list` counts them per network.

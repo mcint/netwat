@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -248,5 +249,24 @@ func TestBindLiterals(t *testing.T) {
 		if _, err := bindLiterals(c.sql, c.args); err == nil {
 			t.Errorf("%s: want error", name)
 		}
+	}
+}
+
+// Erased values must leave the file, not just the table.
+func TestStoreErasesForReal(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.db")
+	s, err := openStore(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Exec(stmt{SQL: "CREATE TABLE f(v TEXT)"}, stmt{"INSERT INTO f VALUES(?)", []any{"SECRETSPOT"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Exec(stmt{SQL: "DELETE FROM f"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if b, err := os.ReadFile(p); err != nil || strings.Contains(string(b), "SECRETSPOT") {
+		t.Errorf("erased value still in the file (err %v)", err)
 	}
 }

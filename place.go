@@ -821,10 +821,14 @@ func placeCmd(w io.Writer, args []string) int {
 			return fail(fmt.Errorf("no place named %s", pos[0]))
 		}
 		if tag, ok := strings.CutPrefix(pos[0], "+"); ok && sub == "forget" {
-			if err := forgetTag(s, tag); err != nil {
+			kept, err := forgetTag(s, tag)
+			if err != nil {
 				return fail(err)
 			}
 			fmt.Fprintf(w, "forgot %s, and where it was\n", pos[0])
+			for _, p := range kept {
+				fmt.Fprintf(w, "%s still has that location as its own; to drop it: netcheck place forget %s\n", p, p)
+			}
 			return 0
 		}
 		to := ""
@@ -937,15 +941,18 @@ func termSafeLines(s string) string {
 const wipeFix = "UPDATE fixes SET lat = NULL, lon = NULL, acc = NULL, ssid = '', err = 'forgotten'"
 
 // forgetTag removes a tag and the locations only it was given to. A location
-// that also has other tags keeps those.
-func forgetTag(s store, tag string) error {
+// that also has other tags keeps those. The copy saved with an unnamed network
+// goes too; a named one keeps its own, and those names are returned.
+func forgetTag(s store, tag string) (kept []string, err error) {
 	tags, err := s.Query("SELECT count(*) AS n FROM tags WHERE tag = ? COLLATE NOCASE", tag)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	fixes, err := s.Query("SELECT rowid AS id, tag FROM fixes WHERE tag <> ''")
+	const isCopy = "fixes.net = nets.key AND fixes.lat = nets.lat AND fixes.lon = nets.lon"
+	fixes, err := s.Query(`SELECT fixes.rowid AS id, fixes.tag AS tag, nets.place AS place
+		FROM fixes LEFT JOIN nets ON ` + isCopy + ` WHERE fixes.tag <> ''`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	st := []stmt{{"DELETE FROM tags WHERE tag = ? COLLATE NOCASE", []any{tag}}}
 	for _, r := range fixes {
@@ -954,15 +961,21 @@ func forgetTag(s store, tag string) error {
 		switch {
 		case len(left) == len(all):
 		case len(left) == 0:
-			st = append(st, stmt{wipeFix + ", tag = '' WHERE rowid = ?", []any{colInt(r["id"])}})
+			if p := colStr(r["place"]); p != "" && !slices.Contains(kept, p) {
+				kept = append(kept, p)
+			}
+			st = append(st, // the copy first: it is found by comparing with the fix
+				stmt{"UPDATE nets SET lat = NULL, lon = NULL, acc = NULL, ssid = '' WHERE place = '' AND EXISTS " +
+					"(SELECT 1 FROM fixes WHERE fixes.rowid = ? AND " + isCopy + ")", []any{colInt(r["id"])}},
+				stmt{wipeFix + ", tag = '' WHERE rowid = ?", []any{colInt(r["id"])}})
 		default:
 			st = append(st, stmt{"UPDATE fixes SET tag = ? WHERE rowid = ?", []any{strings.Join(left, ","), colInt(r["id"])}})
 		}
 	}
 	if colInt(tags[0]["n"]) == 0 && len(st) == 1 {
-		return fmt.Errorf("no tag +%s", tag)
+		return nil, fmt.Errorf("no tag +%s", tag)
 	}
-	return s.Exec(st...)
+	return kept, s.Exec(st...)
 }
 
 // relabel renames a place, or removes the name when to is "".

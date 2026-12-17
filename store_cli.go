@@ -93,7 +93,8 @@ func (s *cliStore) Close() error { return nil }
 
 func (s *cliStore) Exec(stmts ...stmt) error {
 	var b strings.Builder
-	b.WriteString(".timeout 2000\nBEGIN IMMEDIATE;\n")
+	// secure_delete: forgotten values are overwritten in the file, not just unlinked
+	b.WriteString(".timeout 2000\nPRAGMA secure_delete = ON;\nBEGIN IMMEDIATE;\n")
 	for _, st := range stmts {
 		q, err := bindLiterals(st.SQL, st.Args)
 		if err != nil {
