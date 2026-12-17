@@ -6,6 +6,7 @@
 import AppKit
 import CoreLocation
 import CoreWLAN
+import LocalAuthentication
 
 let args = CommandLine.arguments
 func value(_ flag: String) -> String? {
@@ -31,8 +32,26 @@ func finish(_ fields: [String: Any], _ text: String, _ code: Int32) -> Never {
 }
 func fail(_ why: String) -> Never { finish(["error": why], "netcheck-where: " + why, 1) }
 
+// Any program running as the user can start this app, so a person signs off on
+// each fix. The switch is sealed in the signed Info.plist, out of callers' reach.
+func signOff(_ then: @escaping () -> Void) {
+    if Bundle.main.object(forInfoDictionaryKey: "NetcheckConfirm") as? Bool == false { return then() }
+    let ctx = LAContext()
+    ctx.touchIDAuthenticationAllowableReuseDuration = 0
+    var why: NSError?
+    guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else {
+        fail("cannot ask for sign-off: \(why?.localizedDescription ?? "unavailable")")
+    }
+    ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "give this Mac's location to a command-line program") { ok, err in
+        DispatchQueue.main.async {
+            if ok { then() } else { fail("not signed off: \(err?.localizedDescription ?? "cancelled")") }
+        }
+    }
+}
+
 final class Locator: NSObject, CLLocationManagerDelegate {
     let manager = CLLocationManager()
+    var asked = false // authorization can be reported more than once
 
     func start() {
         manager.delegate = self // calls back with the current authorization
@@ -54,8 +73,12 @@ final class Locator: NSObject, CLLocationManagerDelegate {
                 if m.authorizationStatus == .notDetermined { fail("nobody answered the Location prompt") }
             }
         case .authorizedAlways:
-            m.requestLocation()
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { fail("no fix within \(Int(timeout))s") }
+            if asked { return }
+            asked = true
+            signOff {
+                m.requestLocation()
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { fail("no fix within \(Int(timeout))s") }
+            }
         default:
             fail("Location is \(name): System Settings > Privacy & Security > Location Services > netcheck-where")
         }

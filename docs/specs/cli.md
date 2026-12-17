@@ -394,7 +394,7 @@ Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `
 - **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password) before every fix. The setting is sealed in the signed app, not a flag a caller could leave out. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
 - **Footprint:** unlike `place`, this asks Apple's location service, so it never runs as part of a check.
 
-## Signing (macOS): `tools/localsign.sh`
+## Signing (macOS): `tools/localsign/localsign.sh`
 
 Gives each app its own lasting identity on this Mac, with no Apple account. macOS ties a permission to the app's signature: an ad-hoc signature changes with every build, so every rebuild asks again, while a certificate's doesn't.
 
@@ -402,9 +402,9 @@ Gives each app its own lasting identity on this Mac, with no Apple account. macO
 |---|---|
 | `localsign.sh new APP` | creates a self-signed code-signing certificate for APP |
 | `localsign.sh sign APP PATH [codesign flags]` | signs with it |
-| `localsign.sh list` · `lock` | shows the identities · locks now |
+| `localsign.sh list` · `unlock` · `lock` | shows the identities · opens the keychain from a terminal, e.g. over SSH · locks it now |
 
-- **Sign-off, like ssh-agent:** the keys live in their own keychain with its own password. It unlocks when you sign and locks itself after 5 minutes (`LOCALSIGN_TTL` seconds) or on sleep. Keys can't be exported from it.
+- **Sign-off, like ssh-agent:** the keys live in their own keychain with its own password. It unlocks when you sign and locks itself after 5 minutes (`LOCALSIGN_TTL` seconds) or on sleep. While it is open, anything running as you can sign with it, as with ssh-agent. Keys can't be exported from it.
 - **No CA:** one self-signed certificate per app needs no trust change. A local CA would need to be trusted for code signing on this Mac before `codesign` accepts its certificates (measured on macOS 15.8), and would add a key that can mint identities for any app. It would only pay off for a rule that covers "all my apps" at once.
 - **What it doesn't do:** it doesn't satisfy Gatekeeper on other Macs, and it can't pre-approve permission prompts. macOS still asks once per app.
 - `helper/where/build.sh` uses the `netcheck-where` identity when it exists, else `$SIGN_ID`, else an ad-hoc signature.

@@ -45,7 +45,7 @@ netcheck history diff       # what changed between the last two runs, rows and r
 
 ## Location (macOS, optional)
 
-`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. Once you allow it, any program running as you can ask the helper for your location, much like granting Location to a terminal. Without it, `place` works from the network alone.
+`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. The helper asks for Touch ID before every fix, because any program running as you can start it. Run `tools/localsign/localsign.sh new netcheck-where` once first, so macOS keeps the permission across rebuilds. Without it, `place` works from the network alone.
 
 ## Extending
 
