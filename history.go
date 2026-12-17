@@ -63,6 +63,9 @@ type runRec struct {
 	SelfIf      string `json:"self_if,omitempty"`
 	SelfMAC     string `json:"self_mac,omitempty"`
 	SelfPrivate bool   `json:"self_private,omitempty"`
+
+	fp  netFP  // the network, for place (place.go)
+	net string // its key in nets, as read back
 }
 
 // selfMAC: the default-route interface's MAC; when that is a tunnel without
@@ -117,6 +120,7 @@ func saveRun(o *Opts, ni *NetInfo, rs []Result, v Verdict, dur time.Duration) st
 		rec.Domain = ni.DHCP.Domain
 	}
 	rec.SelfIf, rec.SelfMAC, rec.SelfPrivate = selfMAC(ni)
+	rec.fp = fingerprint(ni, rawNeighs(o.Raw))
 	var raws []RawCmd
 	if o.Raw != nil {
 		raws = o.Raw.All()
@@ -145,12 +149,19 @@ func runStmts(rec runRec, profile, phases string, raws []RawCmd) []stmt {
 	if rec.SelfPrivate {
 		priv = 1
 	}
+	netKey := ""
+	if id := rec.fp.id(); strongID(id) { // weak IDs are never learned
+		netKey = id
+	}
 	st := []stmt{{`INSERT INTO runs(ts, version, os, netid, dhcp_domain, profile, phases, dur_ms, exit, notes,
-		self_if, self_mac, self_private)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		self_if, self_mac, self_private, net)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		[]any{rec.TS.Format(time.RFC3339Nano), clean(rec.Version), clean(rec.OS), clean(rec.NetID), clean(rec.Domain),
 			clean(profile), clean(phases), rec.DurMS, rec.Exit, clean(string(nj)),
-			clean(rec.SelfIf), clean(rec.SelfMAC), priv}}}
+			clean(rec.SelfIf), clean(rec.SelfMAC), priv, clean(netKey)}}}
+	if netKey != "" {
+		st = append(st, learnStmts(rec.fp, rec.TS, 1)...)
+	}
 	for _, x := range rec.Results {
 		st = append(st, stmt{`INSERT INTO rows(run_id, section, kind, class, fam, name, target, status, ms, detail, cmd)
 			VALUES(` + curRun + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -195,7 +206,18 @@ var migrations = [][]string{
 		`ALTER TABLE runs ADD COLUMN self_mac TEXT`,
 		`ALTER TABLE runs ADD COLUMN self_private INTEGER`,
 	},
+	{ // 3: 0.5.15 — learned networks and their place names; afterMigration fills them
+		`ALTER TABLE runs ADD COLUMN net TEXT`,
+		`CREATE TABLE IF NOT EXISTS nets(key TEXT PRIMARY KEY, mac TEXT, gw TEXT, lan TEXT, dhcp TEXT, domain TEXT,
+			place TEXT NOT NULL DEFAULT '', first TEXT, last TEXT, runs INTEGER NOT NULL DEFAULT 0,
+			lat REAL, lon REAL, acc REAL, ssid TEXT)`,
+		`CREATE TABLE IF NOT EXISTS net_devs(key TEXT NOT NULL, mac TEXT NOT NULL, n INTEGER, last TEXT,
+			PRIMARY KEY(key, mac)) WITHOUT ROWID`,
+	},
 }
+
+// afterMigration runs Go code once, after the migration to that version.
+var afterMigration = map[int]func(store) error{3: learnOldRuns}
 
 // openHistory opens the database, creating it private (0600) if needed,
 // migrates it, and imports a v0.5 runs.jsonl once.
@@ -239,6 +261,11 @@ func migrate(s store) error {
 		if err := s.Exec(st...); err != nil {
 			return fmt.Errorf("migration %d: %w", v+1, err)
 		}
+		if f := afterMigration[v+1]; f != nil {
+			if err := f(s); err != nil {
+				return fmt.Errorf("migration %d: %w", v+1, err)
+			}
+		}
 	}
 	return nil
 }
@@ -274,6 +301,7 @@ func importJSONL(s store, path string) error {
 	for sc.Scan() {
 		var rr runRec
 		if json.Unmarshal(sc.Bytes(), &rr) == nil { // bad lines are skipped, as v0.5 did
+			rr.fp = netFP{MAC: macOf(rr.NetID), Domain: rr.Domain}
 			st = append(st, runStmts(rr, "", "", nil)...)
 		}
 	}
@@ -311,7 +339,7 @@ func openExisting() (store, error) {
 
 // loadRuns returns the last n runs (all if n <= 0), oldest first.
 func loadRuns(s store, n int) ([]historyRun, error) {
-	q := "SELECT id, ts, netid, dhcp_domain, exit, notes, self_mac, self_private FROM runs ORDER BY id DESC"
+	q := "SELECT id, ts, netid, dhcp_domain, exit, notes, self_mac, self_private, net FROM runs ORDER BY id DESC"
 	var args []any
 	if n > 0 {
 		q += " LIMIT ?"
@@ -329,6 +357,7 @@ func loadRuns(s store, n int) ([]historyRun, error) {
 		hr.NetID, hr.Domain, hr.Exit = colStr(r["netid"]), colStr(r["dhcp_domain"]), int(colInt(r["exit"]))
 		_ = json.Unmarshal([]byte(colStr(r["notes"])), &hr.Notes)
 		hr.SelfMAC, hr.SelfPrivate = colStr(r["self_mac"]), colInt(r["self_private"]) == 1
+		hr.net = colStr(r["net"])
 		j := len(rows) - 1 - i
 		runs[j], idx[hr.ID] = hr, j
 	}
@@ -383,6 +412,7 @@ func historyCmd(w io.Writer, args []string) int {
 			dns       map[string][]float64
 			dom       string
 			own       []string // distinct own MACs, first-seen order; * = private
+			net       string   // key in nets, for its place
 		}
 		m := map[string]*agg{}
 		var order []*agg
@@ -398,6 +428,9 @@ func historyCmd(w io.Writer, args []string) int {
 				a.bad++
 			}
 			a.last, a.dom = rr.TS, rr.Domain
+			if rr.net != "" {
+				a.net = rr.net
+			}
 			for c, v := range dnsMS(rr.Results) {
 				a.dns[c] = append(a.dns[c], v)
 			}
@@ -412,12 +445,16 @@ func historyCmd(w io.Writer, args []string) int {
 			}
 		}
 		sort.SliceStable(order, func(i, j int) bool { return order[i].last.After(order[j].last) })
+		names := placeNames(s)
 		fmt.Fprintf(w, "%-20s %-10s %5s %6s  %-16s %s\n", "net", "domain", "runs", "broken", "last", "median dns ms")
 		for _, a := range order {
 			own := ""
 			if len(a.own) > 0 {
 				sort.Strings(a.own)
 				own = "  own " + strings.Join(a.own, " ")
+			}
+			if p := names[a.net]; p != "" {
+				own += "  place " + p
 			}
 			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s%s\n", trunc(a.id, 20), trunc(orDash(a.dom), 10), a.runs,
 				100*float64(a.bad)/float64(a.runs), a.last.Format("2006-01-02 15:04"), medians(a.dns), own)

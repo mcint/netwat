@@ -28,6 +28,8 @@ netcheck --focus=dns -v     # highlight a phase; -v more rows, -vv stages + sett
 netcheck --explain          # each row's deeper command on its own line
 netcheck -json | jq .
 netcheck history [-n N] [-by-net]
+netcheck place              # which known network is this? "home mac:…", or just the ID if unnamed
+netcheck place save home    # name it (--last: the last logged network, no scan); place list shows all learned
 netcheck history diff       # what changed between the last two runs, rows and raw command output
 ```
 
@@ -47,5 +49,6 @@ netcheck history diff       # what changed between the last two runs, rows and r
 | `probes.go` / `hint.go` | reach, dns, net probes / deeper-command hints |
 | `pub.go` / `dnswire.go` | public IP via DNS / minimal DNS wire codec |
 | `wifi.go` / `arp.go` / `oui.go` | the wifi, arp and gateway-identity phases |
+| `place.go` | learned networks, place names, conflicts |
 | `history.go` / `store*.go` / `linediff.go` | SQLite history (sqlite3 CLI or modernc), `history diff` |
 | `parse*.go`, `testdata/` | platform parsers, scrubbed real fixtures |

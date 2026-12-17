@@ -53,10 +53,11 @@ type Result struct {
 type Opts struct {
 	Timeout  time.Duration
 	JSON     bool
-	V        int  // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
-	Verbose  bool // V >= 1
-	No6      bool // -4: only IPv4
-	No4      bool // -6: only IPv6
+	V        int    // -v count: 1 more rows, 2 stages/sources, 3 raw output inline
+	Verbose  bool   // V >= 1
+	Place    string // --place=NAME: name the network this run was on
+	No6      bool   // -4: only IPv4
+	No4      bool   // -6: only IPv6
 	TCP      bool
 	Log      bool
 	Color    bool
@@ -107,6 +108,8 @@ func cli(args []string) int {
 		return runHistory(args)
 	case "oui":
 		return runOUI(args)
+	case "place":
+		return runPlace(args)
 	case "version":
 		fmt.Printf("netcheck %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 		return 0
@@ -129,7 +132,7 @@ func cli(args []string) int {
 // With no command word it returns "netcheck" (the bare default run).
 func splitCommand(args []string) (string, []string) {
 	takesValue := map[string]bool{"t": true, "timeout": true, "name": true, "server": true, "profile": true,
-		"p": true, "order": true, "focus": true, "iface": true, "i": true, "phases": true}
+		"p": true, "order": true, "focus": true, "iface": true, "i": true, "phases": true, "place": true, "run": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -204,6 +207,8 @@ commands
   check      every phase (or check PHASES), profile all — the long run
   help select  selection grammar with worked examples (shell-safe first)
   history    summarize logged runs (-n N, -by-net)
+  place      which known network is this? one line: NAME ID (ID alone if unnamed)
+  place save NAME   name this network (--last: the last logged one, no scan);  place list
   history diff [A] [B]   rows + raw command output that changed (default: last two runs)
   oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
   version
@@ -220,6 +225,7 @@ flags
   -4                   skip IPv6
   -json                JSON lines, then a summary record
   -explain             print each row's deeper command on its own line
+  -place NAME          name the network this run was on (see: place -h)
   -q, -[no-]quiet      hide the # command hints (NETCHECK_QUIET, "quiet": true); -hints still wins
   -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
                        each also settable in ~/.config/netcheck/config.json and NETCHECK_<KEY>
@@ -260,6 +266,7 @@ func runCheck(cmd string, args []string) int {
 	for _, k := range []string{"profile", "order", "focus", "iface"} {
 		fs.String(k, "", "")
 	}
+	fs.StringVar(&o.Place, "place", "", "")
 	fs.Bool("q", false, "")   // --quiet
 	fs.String("p", "", "")    // --profile
 	fs.String("i", "", "")    // --iface
@@ -306,6 +313,12 @@ func runCheck(cmd string, args []string) int {
 		phaseTok = *phasesFlag
 	}
 
+	if o.Place != "" {
+		if err := validPlace(o.Place); err != nil {
+			fmt.Fprintln(os.Stderr, "netcheck:", err)
+			return 3
+		}
+	}
 	if cmd == "check" {
 		set.SetFlag("profile", "all") // explicit check = the long run
 	}
@@ -490,6 +503,11 @@ func check(o *Opts) int {
 	logPath := ""
 	if o.Log {
 		logPath = saveRun(view, ni, results, v, dur)
+	}
+	if o.Place == "" {
+		pr.place = placeOfRun(o, ni)
+	} else {
+		pr.place, pr.placeNotes = nameRun(o, ni)
 	}
 	pr.summary(v, len(results), dur, ni, logPath)
 	return v.exit

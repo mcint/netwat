@@ -321,9 +321,72 @@ Contrast (Record): local cache management, never logged.
 
 Contrast (Record): read-only, and never logged. `diff` defaults to the last two runs (A and B are run ids, or negative offsets such as `-1`). It shows a per-phase row diff that ignores ms jitter, plus a unified diff (stdlib Myers) of the raw outputs that changed. `-by-net` lists the most recent network first.
 
+### `place`: where am I, by network
+
+Poor man's location. Apple matches the Wi-Fi access points in range against a world map; `place` matches the network you are on against the ones you have been on. Names are yours, matching is local, and **nothing is sent**: it reads the route, DHCP lease and neighbour tables.
+
+**The simple form** prints one line, and is meant for scripts and prompts:
+
+| you are on | `netcheck place` prints | exit |
+|---|---|---|
+| a named network | `home mac:e8:2c:6d:00:00:01` | 0 |
+| an unknown router, but known devices | `~home mac:02:00:00:00:00:09` (`~` = inferred) | 0 |
+| an unnamed network | `mac:e8:2c:6d:00:00:01` | 1 |
+| no network | `none` | 2 |
+
+The ID is always the last field and the strongest one available, so `netcheck place | awk '{print $NF}'` works in every case. `-v` adds the evidence, and `--json` dumps everything.
+
+**ID ladder**, strongest first:
+1. `mac:<gateway MAC>`.
+2. `shared:<gateway MAC>,<LAN>[,<domain>]` for virtual-router MACs (VRRP, HSRP), which many sites share.
+3. `lan:<LAN>,<gateway>[,<domain>]` when the gateway's MAC is unknown. It's weak: `192.168.1.0/24` is everywhere. A name found through it is printed with `~`.
+
+When the default route is a tunnel (a VPN or exit node), the DHCP interface and its router are used, so a VPN doesn't hide where you are.
+
+**Learning:** every logged run records its network under its ID (LAN range, gateway, DHCP server and domain, run count, first and last seen) and the devices seen on it. Networks known only by a `lan:` ID are not learned. Existing history is imported once. Naming a network later therefore covers every earlier visit.
+
+**Inference:** an unknown gateway that shares two or more devices with a named network is inferred to be that place, e.g. after a router swap. Only globally unique MACs count, because private ones rotate. A tie between places infers nothing. The same LAN range, gateway and domain without shared devices is only mentioned under `-v`.
+
+**Naming:**
+
+| command | does |
+|---|---|
+| `place save NAME` | scans the local tables now, and names this network |
+| `place save NAME --last` | names the last logged network, with no scan |
+| `place save NAME --run REF` | the same for one run: an id, or a negative offset as in `history diff` |
+| `netcheck --place=NAME` | runs the checks, and names the network they ran on |
+| `place list` | every learned network, named or not, most recent first |
+| `place rename OLD NEW` | renames a place |
+| `place forget NAME` | the dual of `save`: removes the name, and keeps what was learned |
+
+A name is one word (letters, digits, `.`, `_`, `-`), compared case-insensitively. A place can have several networks.
+
+**Conflicts** are refused (exit 1), with the evidence and the flag that overrides:
+- **The name is in use** for another network: `--add` makes this a second network of that place.
+- **This network has another name**, or its devices belong to another place: `--force`.
+
+Saving the same name again is a no-op. A LAN range, gateway or DHCP domain that differs from what was learned for the same MAC is reported but doesn't block, and neither does a phone hotspot (`172.20.10.0/28`), which travels with the phone.
+
+Contrast (Output): checks show the place in the footer (`net … · place home`) and as `place` in the JSON summary. The verdict and exit code never depend on it.
+
+Contrast (Record): names and learned networks live in `history.db`. `place` scans are not logged as runs.
+
+**Not a trust signal:** a gateway MAC can be copied. Use a place to label and compare, never to relax security.
+
 ### `where` (plugin `netcheck-where`)
 
-Contrast: an external plugin, because there is no stock macOS CLI for CoreLocation. It wraps `CoreLocationCLI` if present, otherwise it reports a skip.
+Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it ad hoc (or with `$SIGN_ID`) and installs it in `~/.config/netcheck/libexec/`.
+- **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netcheck where` asks; `netcheck where --status` never does.
+- **Output:** `LAT LON ±METRES`, or `--json` with `lat`, `lon`, `acc`, and the `ssid` and `bssid` that the same permission unlocks.
+- **With `place`:** `place --where` adds a fix to the output, and `place save NAME --where` stores it with the network.
+- **Footprint:** unlike `place`, this asks Apple's location service, so it never runs as part of a check.
+
+## Single-file distribution (gorun)
+
+`go run ./tools/gorun` writes `dist/netcheck.go`: one executable Go file holding the readable source of the whole tool.
+- **Running it:** `./netcheck.go dns:cf`. It uses [gorun](https://github.com/erning/gorun) if installed, else the `go` command. The first run compiles, later runs start from `~/.cache/netcheck/`. Exit codes are netcheck's own, unlike `go run`.
+- **Dependencies:** a Go toolchain only. The `modernc` backend is left out, so nothing is downloaded.
+- **Tests:** `./netcheck.go --self-test [go test flags]` runs the bundled test suite. It is recognised only as the first argument, and `help` doesn't list it.
 
 ## Status
 
@@ -339,7 +402,10 @@ Contrast: an external plugin, because there is no stock macOS CLI for CoreLocati
 | `pub`, `wifi`, `arp` (gateway identity, full table) | done (0.5.5) |
 | SQLite history, raw capture, `history diff`, JSONL import | done (0.5.4) |
 | interface filter `-i` | done (0.5.2) |
-| IP range tinting, `netcheck-where` | concept |
+| `place`: learned networks, names, conflicts, inference | done (0.5.15) |
+| `netcheck-where` helper app, `place --where` | done (0.5.16) |
+| gorun single-file bundle, `--self-test` | done (0.5.17) |
+| IP range tinting | concept |
 
 ## Parked: the resolver (separate binary)
 

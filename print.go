@@ -16,11 +16,13 @@ import (
 )
 
 type printer struct {
-	o     *Opts
-	w     io.Writer
-	width int  // terminal columns, for right-aligned hints
-	clip  bool // on a terminal: rows never wrap (hint dropped first, then detail clipped)
-	hints bool // inline `# cmd` hints: tty (colour on), hints on, not JSON
+	o          *Opts
+	w          io.Writer
+	width      int      // terminal columns, for right-aligned hints
+	place      string   // known place, "~" when inferred; footer and JSON summary
+	placeNotes []string // what --place=NAME did, or why it refused
+	clip       bool     // on a terminal: rows never wrap (hint dropped first, then detail clipped)
+	hints      bool     // inline `# cmd` hints: tty (colour on), hints on, not JSON
 }
 
 func newPrinter(o *Opts, w io.Writer) *printer {
@@ -209,8 +211,11 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 	if p.o.JSON {
 		_ = json.NewEncoder(p.w).Encode(map[string]any{
 			"type": "summary", "exit": v.exit, "notes": v.notes, "facts": v.facts,
-			"checks": n, "ms": ms(dur), "netid": netID(ni), "log": logPath,
+			"checks": n, "ms": ms(dur), "netid": netID(ni), "log": logPath, "place": p.place,
 		})
+		for _, n := range p.placeNotes { // stdout stays JSON
+			fmt.Fprintln(os.Stderr, "netcheck: place:", termSafeLines(n))
+		}
 		return
 	}
 	if p.o.V >= 3 && p.o.Raw != nil {
@@ -233,8 +238,14 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 		fmt.Fprintln(p.w, "  "+p.c(col, "→ "+s))
 	}
 	tail := fmt.Sprintf("  %s · %d checks · net %s", dur.Round(time.Millisecond), n, termSafe(netID(ni)))
+	if p.place != "" {
+		tail += " · place " + p.place
+	}
 	if logPath != "" {
 		tail += " · logged"
 	}
 	fmt.Fprintln(p.w, p.c("2", tail))
+	for _, n := range p.placeNotes {
+		fmt.Fprintln(p.w, "  place: "+termSafeLines(n))
+	}
 }

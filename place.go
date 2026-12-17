@@ -1,0 +1,776 @@
+package main
+
+// place: which known network is this? (docs/specs/cli.md § place)
+// Every logged run learns its network (tables nets, net_devs); a place is a
+// name on one or more of them. Matching is local and explainable: the same
+// gateway MAC, else two or more known devices. Nothing is sent.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ---------------------------------------------------------------- fingerprint
+
+// netFP is what identifies a network without asking anyone.
+type netFP struct {
+	MAC, GW, LAN, DHCP, Domain string
+	Devs                       []string // globally unique MACs seen on the LAN, sorted
+}
+
+// fingerprint reads the physical network out of NetInfo. Behind a tunnel
+// default route (VPN, exit node) that is the DHCP interface and its router.
+func fingerprint(ni *NetInfo, table []neigh) netFP {
+	var fp netFP
+	if ni == nil {
+		return fp
+	}
+	ifc, gwMAC := ni.GW4If, ni.GWMAC
+	fp.GW = ni.GW4
+	if ifc == "" || isTunnel(ifc) {
+		ifc, fp.GW, gwMAC = "", "", ""
+		switch {
+		case ni.DHCP != nil:
+			ifc = ni.DHCP.Iface
+			fp.GW = strings.Trim(strings.Split(ni.DHCP.Router, ",")[0], " {}")
+		case ni.GW6 != "" && !isTunnel(ni.GW6If):
+			ifc = ni.GW6If
+			fp.GW, _, _ = strings.Cut(ni.GW6, "%")
+		}
+	}
+	if d := ni.DHCP; d != nil && d.Iface == ifc {
+		fp.DHCP, fp.Domain = d.Server, strings.TrimSuffix(d.Domain, ".")
+	}
+	gw, _ := netip.ParseAddr(fp.GW)
+	var lan netip.Prefix
+	own := ""
+	for _, i := range ni.Ifaces {
+		if i.Name != ifc {
+			continue
+		}
+		own = i.MAC.String()
+		for _, a := range i.Addrs {
+			p, err := netip.ParsePrefix(a)
+			if err != nil || !p.Addr().Is4() {
+				continue
+			}
+			if !lan.IsValid() || p.Contains(gw) {
+				lan = p.Masked()
+			}
+		}
+	}
+	if lan.IsValid() {
+		fp.LAN = lan.String()
+	}
+	if gwMAC != "" {
+		fp.MAC = normMAC(gwMAC)
+	}
+	seen := map[string]bool{}
+	for _, n := range table {
+		if n.MAC == "" || n.Iface != ifc {
+			continue
+		}
+		if n.IP == fp.GW {
+			if fp.MAC == "" {
+				fp.MAC = n.MAC
+			}
+			continue
+		}
+		ip, err := netip.ParseAddr(n.IP)
+		if err != nil || !lan.IsValid() || !lan.Contains(ip) || n.Permanent || n.MAC == own ||
+			macLocal(n.MAC) || macMulticast(n.MAC) || seen[n.MAC] {
+			continue
+		}
+		seen[n.MAC] = true
+		fp.Devs = append(fp.Devs, n.MAC)
+	}
+	fp.Devs = slices.DeleteFunc(fp.Devs, func(m string) bool { return m == fp.MAC })
+	sort.Strings(fp.Devs)
+	if len(fp.Devs) == 0 {
+		fp.Devs = nil
+	}
+	return fp
+}
+
+// virtualRouterMACs: VRRP v4/v6 and HSRP prefixes. Many sites use the same ones.
+var virtualRouterMACs = []string{"00:00:5e:00:01:", "00:00:5e:00:02:", "00:00:0c:07:ac:", "00:00:0c:9f:f", "00:05:73:a0:0"}
+
+// id is the strongest identifier available; also the key networks are learned under.
+func (f netFP) id() string {
+	join := func(kind string, parts ...string) string {
+		return kind + strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ",")
+	}
+	switch {
+	case f.MAC != "" && slices.ContainsFunc(virtualRouterMACs, func(p string) bool { return strings.HasPrefix(f.MAC, p) }):
+		return join("shared:", f.MAC, f.LAN, f.Domain)
+	case f.MAC != "":
+		return "mac:" + f.MAC
+	case f.LAN != "":
+		return join("lan:", f.LAN, f.GW, f.Domain)
+	}
+	return "none"
+}
+
+// strongID: good enough to state a name as fact, and to learn from.
+func strongID(id string) bool {
+	return strings.HasPrefix(id, "mac:") || strings.HasPrefix(id, "shared:")
+}
+
+// rawNeighs reads the IPv4 neighbour table a run already captured.
+func rawNeighs(l *rawLog) []neigh {
+	if l == nil {
+		return nil
+	}
+	for _, c := range l.All() {
+		switch c.Cmd {
+		case "arp -an":
+			return parseArpDarwin(c.Out)
+		case "ip neigh":
+			return parseIPNeigh(c.Out)
+		}
+	}
+	return nil
+}
+
+// placeScan fingerprints the current network from local tables; tests replace it.
+var placeScan = func() netFP {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tbl := make(chan []neigh, 1)
+	go func() { tbl <- neighTable(ctx) }()
+	ni := gatherNet(ctx, false)
+	return fingerprint(ni, <-tbl)
+}
+
+// ---------------------------------------------------------------- learned networks
+
+// knownNet is one learned network; Place is "" until named.
+type knownNet struct {
+	netFP
+	Key, Place  string
+	First, Last time.Time
+	Runs        int64
+}
+
+// learnStmts upserts a network and its devices; n is the number of runs to
+// count (0 when only naming). Empty fields never erase what was learned.
+func learnStmts(fp netFP, ts time.Time, n int) []stmt {
+	key, at := clean(fp.id()), ts.Format(time.RFC3339Nano)
+	st := []stmt{{`INSERT INTO nets(key, mac, gw, lan, dhcp, domain, place, first, last, runs)
+		VALUES(?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET runs = runs + excluded.runs,
+			first = min(first, excluded.first), last = max(last, excluded.last),
+			gw = CASE excluded.gw WHEN '' THEN gw ELSE excluded.gw END,
+			lan = CASE excluded.lan WHEN '' THEN lan ELSE excluded.lan END,
+			dhcp = CASE excluded.dhcp WHEN '' THEN dhcp ELSE excluded.dhcp END,
+			domain = CASE excluded.domain WHEN '' THEN domain ELSE excluded.domain END`,
+		[]any{key, clean(fp.MAC), clean(fp.GW), clean(fp.LAN), clean(fp.DHCP), clean(fp.Domain), at, at, n}}}
+	for _, d := range fp.Devs {
+		st = append(st, stmt{`INSERT INTO net_devs(key, mac, n, last) VALUES(?, ?, 1, ?)
+			ON CONFLICT(key, mac) DO UPDATE SET n = n + 1, last = excluded.last`, []any{key, d, at}})
+	}
+	return st
+}
+
+// learnOldRuns gives pre-place runs their network, so old visits can be named.
+func learnOldRuns(s store) error {
+	rows, err := s.Query(`SELECT netid, coalesce(dhcp_domain, '') AS domain, min(ts) AS first, max(ts) AS last, count(*) AS n
+		FROM runs WHERE coalesce(net, '') = '' GROUP BY netid, domain ORDER BY last`)
+	if err != nil {
+		return err
+	}
+	var st []stmt
+	for _, r := range rows {
+		fp := netFP{MAC: macOf(colStr(r["netid"])), Domain: colStr(r["domain"])}
+		if !strongID(fp.id()) {
+			continue
+		}
+		if more := oldRunFP(s, colStr(r["netid"])); more.id() == fp.id() {
+			more.Domain = fp.Domain
+			fp = more
+		}
+		last, err := time.Parse(time.RFC3339Nano, colStr(r["last"]))
+		if err != nil {
+			continue
+		}
+		st = append(st, learnStmts(fp, last, int(colInt(r["n"])))...)
+		st = append(st,
+			stmt{"UPDATE nets SET first = min(first, ?) WHERE key = ?", []any{colStr(r["first"]), fp.id()}},
+			stmt{"UPDATE runs SET net = ? WHERE netid = ? AND coalesce(dhcp_domain, '') = ?", []any{fp.id(), colStr(r["netid"]), fp.Domain}})
+	}
+	if len(st) == 0 {
+		return nil
+	}
+	return s.Exec(st...)
+}
+
+// oldRunFP rebuilds a fingerprint from the newest run on netid that kept its
+// raw neighbour table. Best effort: the zero value when there is none.
+func oldRunFP(s store, netid string) netFP {
+	raw := map[string]string{}
+	rows, _ := s.Query(`SELECT r.cmd AS cmd, b.out AS out FROM run_raw r JOIN raw b ON b.sha = r.sha WHERE r.run_id =
+		(SELECT max(x.run_id) FROM run_raw x JOIN runs ON runs.id = x.run_id WHERE runs.netid = ? AND x.cmd = 'arp -an')`, netid)
+	for _, r := range rows {
+		raw[colStr(r["cmd"])] = colStr(r["out"])
+	}
+	if raw["arp -an"] == "" {
+		return netFP{}
+	}
+	ni := &NetInfo{GWMAC: netid}
+	ni.GW4, ni.GW4If = parseRouteGet(raw["route -n get default"])
+	for _, ifc := range []string{"en0", "en1", ni.GW4If} {
+		if d := parseGetpacket(raw["ipconfig getpacket "+ifc], false); d != nil {
+			d.Iface = ifc
+			ni.DHCP = d
+			break
+		}
+	}
+	rows, _ = s.Query(`SELECT name, detail FROM rows WHERE section = 'net' AND kind = 'iface' AND run_id =
+		(SELECT max(x.run_id) FROM rows x JOIN runs ON runs.id = x.run_id WHERE runs.netid = ? AND x.section = 'net' AND x.kind = 'iface')`, netid)
+	for _, r := range rows {
+		ni.Ifaces = append(ni.Ifaces, Iface{Name: colStr(r["name"]), Addrs: strings.Fields(colStr(r["detail"]))})
+	}
+	return fingerprint(ni, parseArpDarwin(raw["arp -an"]))
+}
+
+// macOf: a run's netid as a MAC, or "" when it is only an address.
+func macOf(netid string) string {
+	if m := normMAC(netid); len(m) == 17 && strings.Count(m, ":") == 5 {
+		return m
+	}
+	return ""
+}
+
+func loadNets(s store) ([]knownNet, error) {
+	rows, err := s.Query("SELECT key, mac, gw, lan, dhcp, domain, place, first, last, runs FROM nets ORDER BY last DESC, key")
+	if err != nil {
+		return nil, err
+	}
+	devs, err := s.Query("SELECT key, mac FROM net_devs ORDER BY key, mac")
+	if err != nil {
+		return nil, err
+	}
+	by := map[string][]string{}
+	for _, d := range devs {
+		by[colStr(d["key"])] = append(by[colStr(d["key"])], colStr(d["mac"]))
+	}
+	out := make([]knownNet, 0, len(rows))
+	for _, r := range rows {
+		k := knownNet{Key: colStr(r["key"]), Place: colStr(r["place"]), Runs: colInt(r["runs"])}
+		k.netFP = netFP{MAC: colStr(r["mac"]), GW: colStr(r["gw"]), LAN: colStr(r["lan"]),
+			DHCP: colStr(r["dhcp"]), Domain: colStr(r["domain"]), Devs: by[k.Key]}
+		k.First, _ = time.Parse(time.RFC3339Nano, colStr(r["first"]))
+		k.Last, _ = time.Parse(time.RFC3339Nano, colStr(r["last"]))
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------- matching
+
+type placeMatch struct {
+	Name     string
+	Inferred bool   // not by a strong ID: printed with ~
+	Why      string // the evidence, in words
+	Net      *knownNet
+}
+
+// label is the simple form's name: "home", "~home" or "".
+func (m placeMatch) label() string {
+	if m.Name != "" && m.Inferred {
+		return "~" + m.Name
+	}
+	return m.Name
+}
+
+const minSharedDevs = 2
+
+func shared(a, b []string) (n int) {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			n++
+		}
+	}
+	return n
+}
+
+// byDevices: the one place whose networks share the most devices with fp.
+func byDevices(nets []knownNet, fp netFP) (name string, n int) {
+	best := map[string]int{}
+	for _, k := range nets {
+		if k.Place != "" && k.Key != fp.id() {
+			best[k.Place] = max(best[k.Place], shared(fp.Devs, k.Devs))
+		}
+	}
+	tie := false
+	for p, c := range best {
+		switch {
+		case c > n:
+			name, n, tie = p, c, false
+		case c == n:
+			tie = true
+		}
+	}
+	if n < minSharedDevs || tie {
+		return "", 0
+	}
+	return name, n
+}
+
+// lookalike: a named network with the same LAN range, gateway and domain.
+// Common defaults collide, so this is only ever a remark.
+func lookalike(nets []knownNet, fp netFP, not string) string {
+	for _, k := range nets {
+		if k.Place != "" && !strings.EqualFold(k.Place, not) && k.Key != fp.id() && fp.LAN != "" &&
+			k.LAN == fp.LAN && k.GW == fp.GW && k.Domain == fp.Domain {
+			return k.Place
+		}
+	}
+	return ""
+}
+
+func matchPlace(nets []knownNet, fp netFP) placeMatch {
+	id := fp.id()
+	var m placeMatch
+	if id == "none" {
+		return m
+	}
+	for i := range nets {
+		if nets[i].Key == id {
+			m.Net = &nets[i]
+		}
+	}
+	if m.Net != nil && m.Net.Place != "" {
+		m.Name, m.Inferred, m.Why = m.Net.Place, !strongID(id), "same gateway MAC"
+		if m.Inferred {
+			m.Why = "same LAN range and gateway only (weak)"
+		}
+		return m
+	}
+	if name, n := byDevices(nets, fp); name != "" {
+		m.Name, m.Inferred, m.Why = name, true, fmt.Sprintf("new gateway, but %d devices known from %s", n, name)
+		return m
+	}
+	m.Why = "not named yet"
+	if p := lookalike(nets, fp, ""); p != "" {
+		m.Why += "; same LAN range, gateway and domain as " + p + " (common defaults, so not proof)"
+	}
+	return m
+}
+
+// ---------------------------------------------------------------- naming
+
+var placeNameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._-]*$`)
+
+func validPlace(name string) error {
+	if !placeNameRe.MatchString(name) || len([]rune(name)) > 40 {
+		return fmt.Errorf("%q is not a place name: one word, up to 40 letters, digits, '.', '_' or '-'", name)
+	}
+	return nil
+}
+
+// errConflict: refused because the evidence disagrees; the message names the override.
+var errConflict = errors.New("conflict")
+
+func (k knownNet) String() string {
+	s := k.Key
+	if k.LAN != "" && !strings.Contains(k.Key, k.LAN) {
+		s += "  " + k.LAN
+	}
+	if k.Domain != "" && !strings.HasSuffix(k.Key, ","+k.Domain) {
+		s += "  " + k.Domain
+	}
+	return s
+}
+
+// savePlace names fp's network and returns remarks. Two overrides, two
+// meanings: add = a further network of that place, force = the existing name
+// or the devices are wrong about this one.
+func savePlace(s store, fp netFP, name string, add, force bool) ([]string, error) {
+	nets, err := loadNets(s)
+	if err != nil {
+		return nil, err
+	}
+	id := fp.id()
+	var cur *knownNet
+	var others []knownNet
+	for i, k := range nets {
+		if k.Key == id {
+			cur = &nets[i]
+		} else if strings.EqualFold(k.Place, name) {
+			others = append(others, k)
+		}
+	}
+	var notes []string
+	if cur != nil {
+		for _, f := range [][3]string{{"LAN", cur.LAN, fp.LAN}, {"gateway", cur.GW, fp.GW}, {"domain", cur.Domain, fp.Domain}} {
+			if f[1] != "" && f[2] != "" && f[1] != f[2] {
+				notes = append(notes, fmt.Sprintf("%s changed since last seen: %s → %s", f[0], f[1], f[2]))
+			}
+		}
+	}
+	if cur != nil && strings.EqualFold(cur.Place, name) {
+		notes = append([]string{fmt.Sprintf("already %s  %s", cur.Place, id)}, notes...)
+		return notes, s.Exec(learnStmts(fp, time.Now(), 0)...)
+	}
+	if !force {
+		if cur != nil && cur.Place != "" {
+			return nil, fmt.Errorf("%w: this network is already %s (%s)\n  rename the place: netcheck place rename %s %s\n  relabel only this network: --force",
+				errConflict, cur.Place, cur, cur.Place, name)
+		}
+		if p, n := byDevices(nets, fp); p != "" && !strings.EqualFold(p, name) {
+			return nil, fmt.Errorf("%w: %d devices here are known from %s\n  same place, new router: netcheck place save %s --add\n  really a different place: --force",
+				errConflict, n, p, p)
+		}
+	}
+	if len(others) > 0 && !add {
+		msg := fmt.Sprintf("%s is in use for another network:", others[0].Place)
+		for _, k := range others {
+			msg += fmt.Sprintf("\n    %s  last %s", k, k.Last.Local().Format("2006-01-02"))
+			if n := shared(fp.Devs, k.Devs); n > 0 {
+				msg += fmt.Sprintf("  (%d shared devices)", n)
+			}
+		}
+		return nil, fmt.Errorf("%w: %s\n  this is %s\n  a second network of the same place: --add, otherwise pick another name",
+			errConflict, msg, knownNet{netFP: fp, Key: id})
+	}
+	if len(others) > 0 {
+		name = others[0].Place // keep the spelling in use
+	}
+	if fp.LAN == "172.20.10.0/28" {
+		notes = append(notes, "this looks like a phone hotspot: the name will travel with the phone")
+	}
+	if !strongID(id) {
+		notes = append(notes, "weak ID (gateway MAC unknown): matches will show as ~"+name)
+	}
+	if p := lookalike(nets, fp, name); p != "" {
+		notes = append(notes, "same LAN range, gateway and domain as "+p+", but a different router")
+	}
+	st := append(learnStmts(fp, time.Now(), 0), stmt{"UPDATE nets SET place = ? WHERE key = ?", []any{name, id}})
+	return append([]string{fmt.Sprintf("saved %s  %s", name, id)}, notes...), s.Exec(st...)
+}
+
+// runNet: the network a logged run was on, as learned.
+func runNet(s store, ref string) (netFP, error) {
+	run, err := resolveRun(s, ref)
+	if err != nil {
+		return netFP{}, err
+	}
+	rows, err := s.Query("SELECT net FROM runs WHERE id = ?", run)
+	if err != nil {
+		return netFP{}, err
+	}
+	nets, err := loadNets(s)
+	if err != nil {
+		return netFP{}, err
+	}
+	for _, k := range nets {
+		if k.Key == colStr(rows[0]["net"]) {
+			return k.netFP, nil
+		}
+	}
+	return netFP{}, fmt.Errorf("run %d has no identifiable network (gateway MAC unknown)", run)
+}
+
+// placeNames: learned key → place, for history.
+func placeNames(s store) map[string]string {
+	out := map[string]string{}
+	rows, _ := s.Query("SELECT key, place FROM nets WHERE place <> ''")
+	for _, r := range rows {
+		out[colStr(r["key"])] = colStr(r["place"])
+	}
+	return out
+}
+
+// placeOfRun: the footer's place, from what the run gathered. Quiet on any
+// failure: a place is never worth a failed check.
+func placeOfRun(o *Opts, ni *NetInfo) string {
+	if ni == nil {
+		return ""
+	}
+	if _, err := os.Stat(dbPath()); err != nil {
+		return ""
+	}
+	s, err := openHistory(dbPath())
+	if err != nil {
+		return ""
+	}
+	defer s.Close()
+	nets, err := loadNets(s)
+	if err != nil {
+		return ""
+	}
+	return matchPlace(nets, fingerprint(ni, rawNeighs(o.Raw))).label()
+}
+
+// nameRun: --place=NAME. The run's own tables are used, plus the neighbour
+// table when the arp phase didn't read it. A refusal is reported, and never
+// changes the verdict or exit code.
+func nameRun(o *Opts, ni *NetInfo) (place string, notes []string) {
+	fp := fingerprint(ni, rawNeighs(o.Raw))
+	if ni == nil || fp.Devs == nil {
+		fp = placeScan()
+	}
+	if fp.id() == "none" {
+		return "", []string{"no network to name"}
+	}
+	s, err := openHistory(dbPath())
+	if err != nil {
+		return "", []string{err.Error()}
+	}
+	defer s.Close()
+	notes, err = savePlace(s, fp, o.Place, false, false)
+	if err != nil {
+		notes = []string{err.Error() + "\n  (without rescanning: netcheck place save " + o.Place + " --last --add or --force)"}
+	}
+	if nets, err := loadNets(s); err == nil {
+		place = matchPlace(nets, fp).label()
+	}
+	return place, notes
+}
+
+// ---------------------------------------------------------------- command
+
+const placeUsage = `usage: netcheck place [-v | --json]            one line: NAME ID, or just the ID if unnamed
+       netcheck place save NAME [--last | --run REF] [--add] [--force]
+       netcheck place list | rename OLD NEW | forget NAME
+       netcheck --place=NAME                   run the checks, then name the network
+exit: 0 named · 1 unnamed or refused · 2 no network · 3 usage
+`
+
+func runPlace(args []string) int { return placeCmd(os.Stdout, args) }
+
+func placeCmd(w io.Writer, args []string) int {
+	fs := flag.NewFlagSet("place", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	verbose := fs.Bool("v", false, "")
+	asJSON := fs.Bool("json", false, "")
+	last := fs.Bool("last", false, "")
+	run := fs.String("run", "", "")
+	add := fs.Bool("add", false, "")
+	force := fs.Bool("force", false, "")
+	usageErr := func(msg string) int {
+		fmt.Fprintf(w, "netcheck place: %s\n%s", msg, placeUsage)
+		return 3
+	}
+	var pos []string
+	for { // flags and words in any order; after "--" everything is a word
+		n := len(args)
+		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(w, placeUsage)
+			return 0
+		} else if err != nil {
+			return usageErr(err.Error())
+		}
+		rest := fs.Args()
+		if used := n - len(rest); used > 0 && args[used-1] == "--" {
+			pos = append(pos, rest...)
+			break
+		}
+		if len(rest) == 0 {
+			break
+		}
+		pos, args = append(pos, rest[0]), rest[1:]
+	}
+	sub := ""
+	if len(pos) > 0 {
+		sub, pos = pos[0], pos[1:]
+	}
+	saveFlags := *last || *run != "" || *add || *force
+	if want, ok := map[string]int{"": 0, "list": 0, "save": 1, "forget": 1, "rename": 2}[sub]; !ok {
+		return usageErr(fmt.Sprintf("unknown subcommand %q", sub))
+	} else if len(pos) != want || (saveFlags && sub != "save") {
+		return usageErr("wrong arguments for place " + sub)
+	}
+	if *last && *run != "" {
+		return usageErr("--last and --run are alternatives")
+	}
+	if *last {
+		*run = "-1"
+	}
+	if sub == "save" || sub == "rename" {
+		if err := validPlace(pos[len(pos)-1]); err != nil {
+			return usageErr(err.Error())
+		}
+	}
+
+	var s store
+	var err error
+	if _, serr := os.Stat(dbPath()); serr == nil || sub == "save" || sub == "list" {
+		if s, err = openHistory(dbPath()); err != nil {
+			fmt.Fprintln(os.Stderr, "netcheck: place:", err)
+			if sub != "" {
+				return 1
+			}
+			s = nil // the ID needs no database
+		} else {
+			defer s.Close()
+		}
+	}
+	fail := func(err error) int {
+		fmt.Fprintln(w, "netcheck place:", termSafeLines(err.Error()))
+		if errors.Is(err, errUsage) {
+			return 3
+		}
+		return 1
+	}
+
+	switch sub {
+	case "list":
+		nets, err := loadNets(s)
+		if err != nil {
+			return fail(err)
+		}
+		writePlaces(w, nets, *asJSON)
+		return 0
+	case "rename", "forget":
+		if s == nil {
+			return fail(fmt.Errorf("no place named %s", pos[0]))
+		}
+		to := ""
+		if sub == "rename" {
+			to = pos[1]
+		}
+		if err := relabel(s, pos[0], to); err != nil {
+			return fail(err)
+		}
+		if to == "" {
+			fmt.Fprintf(w, "forgot %s (its networks stay learned)\n", pos[0])
+		} else {
+			fmt.Fprintf(w, "renamed %s → %s\n", pos[0], to)
+		}
+		return 0
+	case "save":
+		var fp netFP
+		if *run != "" {
+			if fp, err = runNet(s, *run); err != nil {
+				return fail(err)
+			}
+		} else if fp = placeScan(); fp.id() == "none" {
+			fmt.Fprintln(w, "netcheck place: no network to name")
+			return 2
+		}
+		notes, err := savePlace(s, fp, pos[0], *add, *force)
+		if err != nil {
+			return fail(err)
+		}
+		for _, n := range notes {
+			fmt.Fprintln(w, termSafe(n))
+		}
+		return 0
+	}
+
+	fp := placeScan()
+	var nets []knownNet
+	if s != nil {
+		if nets, err = loadNets(s); err != nil {
+			fmt.Fprintln(os.Stderr, "netcheck: place:", err)
+		}
+	}
+	m := matchPlace(nets, fp)
+	writePlace(w, fp, m, *verbose, *asJSON)
+	switch {
+	case m.Name != "":
+		return 0
+	case fp.id() == "none":
+		return 2
+	}
+	return 1
+}
+
+// termSafeLines keeps our own line breaks and escapes everything else.
+func termSafeLines(s string) string {
+	ls := strings.Split(s, "\n")
+	for i := range ls {
+		ls[i] = termSafe(ls[i])
+	}
+	return strings.Join(ls, "\n")
+}
+
+// relabel renames a place, or removes the name when to is "".
+func relabel(s store, from, to string) error {
+	nets, err := loadNets(s)
+	if err != nil {
+		return err
+	}
+	var st []stmt
+	for _, k := range nets {
+		switch {
+		case k.Place == "":
+		case strings.EqualFold(k.Place, from):
+			st = append(st, stmt{"UPDATE nets SET place = ? WHERE key = ?", []any{to, k.Key}})
+		case strings.EqualFold(k.Place, to):
+			return fmt.Errorf("%w: %s is in use (%s)\n  to merge, name this network with: netcheck place save %s --add --force", errConflict, k.Place, k, k.Place)
+		}
+	}
+	if len(st) == 0 {
+		return fmt.Errorf("no place named %s", from)
+	}
+	return s.Exec(st...)
+}
+
+func writePlace(w io.Writer, fp netFP, m placeMatch, verbose, asJSON bool) {
+	if asJSON {
+		out := map[string]any{"place": m.Name, "inferred": m.Inferred, "why": m.Why, "id": fp.id(), "strong": strongID(fp.id()),
+			"mac": fp.MAC, "gateway": fp.GW, "lan": fp.LAN, "dhcp": fp.DHCP, "domain": fp.Domain, "devices": append([]string{}, fp.Devs...)}
+		if m.Net != nil {
+			out["runs"], out["first"], out["last"] = m.Net.Runs, m.Net.First, m.Net.Last
+		}
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+	if l := m.label(); l != "" {
+		fmt.Fprint(w, l, " ")
+	}
+	fmt.Fprintln(w, termSafe(strings.ReplaceAll(fp.id(), " ", "_"))) // always one field
+	if !verbose || fp.id() == "none" {
+		return
+	}
+	row := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(w, "  %-8s %s\n", k, termSafe(v))
+		}
+	}
+	row("why", m.Why)
+	row("lan", fp.LAN)
+	row("gateway", strings.TrimSpace(fp.GW+" "+fp.MAC))
+	row("dhcp", strings.TrimSpace(fp.DHCP+" "+fp.Domain))
+	row("devices", fmt.Sprintf("%d with a lasting MAC", len(fp.Devs)))
+	if k := m.Net; k != nil {
+		row("seen", fmt.Sprintf("%d runs, %s to %s", k.Runs, k.First.Local().Format("2006-01-02"), k.Last.Local().Format("2006-01-02")))
+	}
+	if m.Name == "" {
+		row("name it", "netcheck place save NAME")
+	}
+}
+
+func writePlaces(w io.Writer, nets []knownNet, asJSON bool) {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		for _, k := range nets {
+			_ = enc.Encode(map[string]any{"place": k.Place, "id": k.Key, "gateway": k.GW, "lan": k.LAN, "dhcp": k.DHCP,
+				"domain": k.Domain, "devices": len(k.Devs), "runs": k.Runs, "first": k.First, "last": k.Last})
+		}
+		return
+	}
+	if len(nets) == 0 {
+		fmt.Fprintln(w, "no networks learned yet: any logged run learns the one it is on")
+		return
+	}
+	fmt.Fprintf(w, "%-14s %-22s %-18s %-16s %4s %4s  %s\n", "place", "id", "lan", "domain", "devs", "runs", "last")
+	for _, k := range nets {
+		fmt.Fprintf(w, "%-14s %-22s %-18s %-16s %4d %4d  %s\n", trunc(orDash(k.Place), 14), termSafe(k.Key), orDash(k.LAN),
+			trunc(orDash(termSafe(k.Domain)), 16), len(k.Devs), k.Runs, k.Last.Local().Format("2006-01-02 15:04"))
+	}
+}
