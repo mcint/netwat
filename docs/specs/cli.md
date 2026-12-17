@@ -379,6 +379,7 @@ Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `
 - **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netcheck where` asks; `netcheck where --status` never does.
 - **Output:** `LAT LON ±METRES`, or `--json` with `lat`, `lon`, `acc`, and the `ssid` and `bssid` that the same permission unlocks.
 - **With `place`:** `place --where` adds a fix to the output, and `place save NAME --where` stores it with the network. It can't be combined with `--last` or `--run`, because the fix is for here and now. If no fix arrives, the name is still saved and the reason is printed.
+- **Who can use the grant:** any program running as you. The helper can't tell netcheck from another caller: that check needs a real signing identity on both sides (`$SIGN_ID`), which an ad-hoc build doesn't have. Granting it is like granting Location to your terminal, so skip it if that's too broad; `place` doesn't need it. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
 - **Footprint:** unlike `place`, this asks Apple's location service, so it never runs as part of a check.
 
 ## Single-file distribution (gorun)

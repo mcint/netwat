@@ -12,6 +12,14 @@ go build -tags modernc -o ~/bin/netcheck .                      # in-process SQL
 go build -ldflags "-X main.devN=$(git rev-list --count HEAD)" .  # version 0.5.5.devN+rev
 ```
 
+One file to hand someone who has Go (nothing to download, readable source, tests included):
+
+```sh
+go run ./tools/gorun         # writes dist/netcheck.go
+./dist/netcheck.go dns:cf    # compiles once, then starts from ~/.cache/netcheck
+./dist/netcheck.go --self-test
+```
+
 ## Use
 
 ```sh
@@ -37,7 +45,7 @@ netcheck history diff       # what changed between the last two runs, rows and r
 
 ## Location (macOS, optional)
 
-`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. Without it, `place` works from the network alone.
+`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. Once you allow it, any program running as you can ask the helper for your location, much like granting Location to a terminal. Without it, `place` works from the network alone.
 
 ## Extending
 

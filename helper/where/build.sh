@@ -49,3 +49,4 @@ exit "$(cat "$tmp/out.code" 2>/dev/null || echo 1)"
 EOF
 chmod 755 "$dest/netcheck-where"
 echo "installed $dest/netcheck-where (first use of 'netcheck where' asks for Location; --status never asks)"
+echo "note: once allowed, any program running as you can ask it for your location; revoke in Privacy & Security > Location Services"

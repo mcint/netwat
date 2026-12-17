@@ -10,9 +10,12 @@ import (
 	"strings"
 )
 
-const baseVersion = "0.5.16"
+const baseVersion = "0.5.17"
 
 var devN string // set via -ldflags -X main.devN=<commit count>
+
+// bundleRev is set by the single-file bundle, which builds outside the repo.
+var bundleRev string
 
 var version = buildVersion()
 
@@ -28,6 +31,9 @@ func buildVersion() string {
 				dirty = s.Value == "true"
 			}
 		}
+	}
+	if rev == "" {
+		rev, dirty = strings.CutSuffix(bundleRev, ".dirty")
 	}
 	return versionString(baseVersion, devN, rev, dirty)
 }
