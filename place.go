@@ -821,17 +821,10 @@ func placeCmd(w io.Writer, args []string) int {
 			return fail(fmt.Errorf("no place named %s", pos[0]))
 		}
 		if tag, ok := strings.CutPrefix(pos[0], "+"); ok && sub == "forget" {
-			rows, err := s.Query("SELECT count(*) AS n FROM tags WHERE tag = ? COLLATE NOCASE", tag)
-			if err != nil {
+			if err := forgetTag(s, tag); err != nil {
 				return fail(err)
 			}
-			if colInt(rows[0]["n"]) == 0 {
-				return fail(fmt.Errorf("no tag %s", pos[0]))
-			}
-			if err := s.Exec(stmt{"DELETE FROM tags WHERE tag = ? COLLATE NOCASE", []any{tag}}); err != nil {
-				return fail(err)
-			}
-			fmt.Fprintf(w, "forgot %s\n", pos[0])
+			fmt.Fprintf(w, "forgot %s, and where it was\n", pos[0])
 			return 0
 		}
 		to := ""
@@ -842,7 +835,7 @@ func placeCmd(w io.Writer, args []string) int {
 			return fail(err)
 		}
 		if to == "" {
-			fmt.Fprintf(w, "forgot %s (its networks stay learned)\n", pos[0])
+			fmt.Fprintf(w, "forgot %s and its location (its networks stay learned)\n", pos[0])
 		} else {
 			fmt.Fprintf(w, "renamed %s → %s\n", pos[0], to)
 		}
@@ -939,6 +932,39 @@ func termSafeLines(s string) string {
 	return strings.Join(ls, "\n")
 }
 
+// wipeFix drops an attempt's location but keeps its time, so forgetting a spot
+// does not make the next check ask for it again at once.
+const wipeFix = "UPDATE fixes SET lat = NULL, lon = NULL, acc = NULL, ssid = '', err = 'forgotten'"
+
+// forgetTag removes a tag and the locations only it was given to. A location
+// that also has other tags keeps those.
+func forgetTag(s store, tag string) error {
+	tags, err := s.Query("SELECT count(*) AS n FROM tags WHERE tag = ? COLLATE NOCASE", tag)
+	if err != nil {
+		return err
+	}
+	fixes, err := s.Query("SELECT rowid AS id, tag FROM fixes WHERE tag <> ''")
+	if err != nil {
+		return err
+	}
+	st := []stmt{{"DELETE FROM tags WHERE tag = ? COLLATE NOCASE", []any{tag}}}
+	for _, r := range fixes {
+		all := strings.Split(colStr(r["tag"]), ",")
+		left := slices.DeleteFunc(slices.Clone(all), func(t string) bool { return strings.EqualFold(t, tag) })
+		switch {
+		case len(left) == len(all):
+		case len(left) == 0:
+			st = append(st, stmt{wipeFix + ", tag = '' WHERE rowid = ?", []any{colInt(r["id"])}})
+		default:
+			st = append(st, stmt{"UPDATE fixes SET tag = ? WHERE rowid = ?", []any{strings.Join(left, ","), colInt(r["id"])}})
+		}
+	}
+	if colInt(tags[0]["n"]) == 0 && len(st) == 1 {
+		return fmt.Errorf("no tag +%s", tag)
+	}
+	return s.Exec(st...)
+}
+
 // relabel renames a place, or removes the name when to is "".
 func relabel(s store, from, to string) error {
 	nets, err := loadNets(s)
@@ -951,6 +977,11 @@ func relabel(s store, from, to string) error {
 		case k.Place == "":
 		case strings.EqualFold(k.Place, from):
 			st = append(st, stmt{"UPDATE nets SET place = ? WHERE key = ?", []any{to, k.Key}})
+			if to == "" { // forgotten: where it was goes too, except spots that belong to a +tag
+				st = append(st,
+					stmt{"UPDATE nets SET lat = NULL, lon = NULL, acc = NULL, ssid = '' WHERE key = ?", []any{k.Key}},
+					stmt{wipeFix + " WHERE net = ? AND coalesce(tag, '') = ''", []any{k.Key}})
+			}
 		case strings.EqualFold(k.Place, to):
 			return fmt.Errorf("%w: %s is in use (%s)\n  to merge, name this network with: netcheck place save %s --add --force", errConflict, k.Place, k, k.Place)
 		}

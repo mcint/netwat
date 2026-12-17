@@ -374,7 +374,7 @@ When the default route is a tunnel (a VPN or exit node), the DHCP interface and 
 | `netcheck --place=NAME` | runs the checks, and names the network they ran on |
 | `place list` | every learned network, named or not, most recent first |
 | `place rename OLD NEW` | renames a place |
-| `place forget NAME` | the dual of `save`: removes the name, and keeps what was learned |
+| `place forget NAME` | the dual of `save`: removes the name and the saved location, and keeps the learned network |
 
 A name is one word (letters, digits, `.`, `_`, `-`), compared case-insensitively. A place can have several networks.
 
@@ -384,7 +384,7 @@ A name is one word (letters, digits, `.`, `_`, `-`), compared case-insensitively
 |---|---|
 | `netcheck +cafe` (any check: `dns +cafe`) | runs the checks, and tags that run |
 | `place +cafe` | tags this network now, with no checks (`--last` / `--run REF` tag a past run instead) |
-| `place forget +cafe` | removes the tag everywhere |
+| `place forget +cafe` | removes the tag everywhere, and the locations only it was given to |
 
 - **Advisory:** a tag is never checked for conflicts, never used for matching, and doesn't change exit codes. Several can be added.
 - **Shown** between the name and the ID while it is fresh, which means 12 hours on the same network: `+cafe mac:…`, or `home +party mac:…`. The ID stays last. `history` shows each run's tags, and `place list` counts them per network.

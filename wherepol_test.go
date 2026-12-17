@@ -171,3 +171,48 @@ func TestWhereRunQuietCases(t *testing.T) {
 		t.Errorf("explicit --where: %q", out)
 	}
 }
+
+// Forgetting a tag or a name also forgets where it was.
+func TestForgetDropsLocations(t *testing.T) {
+	_, db := isolate(t)
+	phone := netFP{MAC: "02:00:00:00:00:64", LAN: iphoneLAN, GW: "172.20.10.1"}
+	at(t, phone)
+	fakeWhere(t, `echo '{"lat":37.83,"lon":-122.29,"acc":40,"ssid":"TestNet"}'`)
+	mustPlace(t, "+ikea", "--where")
+	mustPlace(t, "+Ikea", "+lunch", "--where")
+	at(t, homeFP())
+	mustPlace(t, "save", "home", "--where")
+	coords := func() (n int64) {
+		s, err := openHistory(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		for _, q := range []string{"SELECT count(*) AS n FROM fixes WHERE lat IS NOT NULL OR lon IS NOT NULL OR ssid <> ''",
+			"SELECT count(*) AS n FROM nets WHERE lat IS NOT NULL OR lon IS NOT NULL OR ssid <> ''"} {
+			rows, err := s.Query(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += colInt(rows[0]["n"])
+		}
+		return n
+	}
+	if n := coords(); n != 4 { // three fixes, one saved with home
+		t.Fatalf("stored locations: %d, want 4", n)
+	}
+	mustPlace(t, "forget", "+IKEA")
+	if n := coords(); n != 3 { // the one that was also +lunch keeps its place, under that tag only
+		t.Errorf("after forget +ikea: %d locations, want 3", n)
+	}
+	if out := mustPlace(t, "forget", "+lunch"); coords() != 2 {
+		t.Errorf("after forget +lunch: %d locations, want 2: %s", coords(), out)
+	}
+	mustPlace(t, "forget", "home")
+	if n := coords(); n != 0 {
+		t.Errorf("after forget home: %d locations, want 0", n)
+	}
+	if out, _ := placeOut(t, "--where"); strings.Contains(out, "near") {
+		t.Errorf("a forgotten spot must not come back: %s", out)
+	}
+}

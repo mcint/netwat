@@ -41,6 +41,7 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     var queue: [Request] = []
     var current: Request?
     var step = 0 // guards against answers to an earlier request
+    var locating = -1 // the step whose approved request is waiting for a fix
     var asking: LAContext?
     var openUntil = Date.distantPast
     var idleSince = Date()
@@ -92,6 +93,8 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     func done() {
         asking?.invalidate() // takes a withdrawn prompt off the screen
         asking = nil
+        if locating >= 0 { manager.stopUpdatingLocation() } // a late fix must not reach the next request
+        locating = -1
         current = nil
         step += 1
         next()
@@ -125,6 +128,7 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
             after(60) { self.fail("nobody answered the Location prompt") }
         case .authorizedAlways:
             signOff {
+                self.locating = self.step
                 self.manager.requestLocation()
                 self.after(r.timeout) { self.fail("no fix within \(Int(r.timeout))s") }
             }
@@ -174,7 +178,7 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations ls: [CLLocation]) {
-        guard let r = current, let l = ls.last, l.horizontalAccuracy >= 0 else { return }
+        guard let r = current, locating == step, let l = ls.last, l.horizontalAccuracy >= 0 else { return }
         var f: [String: Any] = [
             "lat": l.coordinate.latitude, "lon": l.coordinate.longitude, "acc": l.horizontalAccuracy.rounded(),
         ]
@@ -189,7 +193,7 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
 
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
         if (error as? CLError)?.code == .locationUnknown { return } // it keeps trying, up to the timeout
-        if current != nil { fail(error.localizedDescription) }
+        if current != nil, locating == step { fail(error.localizedDescription) }
     }
 }
 
