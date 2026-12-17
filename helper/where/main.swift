@@ -33,9 +33,12 @@ func finish(_ fields: [String: Any], _ text: String, _ code: Int32) -> Never {
 func fail(_ why: String) -> Never { finish(["error": why], "netcheck-where: " + why, 1) }
 
 // Any program running as the user can start this app, so a person signs off on
-// each fix. The switch is sealed in the signed Info.plist, out of callers' reach.
+// each fix. The switch is compiled in: macOS enforces the signature on running
+// code, but does not re-check Info.plist at launch, so a key there could be edited.
 func signOff(_ then: @escaping () -> Void) {
-    if Bundle.main.object(forInfoDictionaryKey: "NetcheckConfirm") as? Bool == false { return then() }
+#if NO_CONFIRM
+    then()
+#else
     let ctx = LAContext()
     ctx.touchIDAuthenticationAllowableReuseDuration = 0
     var why: NSError?
@@ -47,6 +50,7 @@ func signOff(_ then: @escaping () -> Void) {
             if ok { then() } else { fail("not signed off: \(err?.localizedDescription ?? "cancelled")") }
         }
     }
+#endif
 }
 
 final class Locator: NSObject, CLLocationManagerDelegate {

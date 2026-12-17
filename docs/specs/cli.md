@@ -391,7 +391,7 @@ Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `
 - **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netcheck where` asks; `netcheck where --status` never does.
 - **Output:** `LAT LON ±METRES`, or `--json` with `lat`, `lon`, `acc`, and the `ssid` and `bssid` that the same permission unlocks.
 - **With `place`:** `place --where` adds a fix to the output, and `place save NAME --where` stores it with the network. It can't be combined with `--last` or `--run`, because the fix is for here and now. If no fix arrives, the name is still saved and the reason is printed.
-- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password) before every fix. The setting is sealed in the signed app, not a flag a caller could leave out. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
+- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password) before every fix. The choice is compiled into the signed executable, so a caller can neither leave it out nor edit it. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
 - **Footprint:** unlike `place`, this asks Apple's location service, so it never runs as part of a check.
 
 ## Signing (macOS): `tools/localsign/localsign.sh`

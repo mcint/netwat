@@ -16,9 +16,9 @@ app=$dest/netcheck-where.app
 mkdir -p "$dest"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-confirm=true
-[ "${CONFIRM:-1}" = 0 ] && confirm=false
-cat >"$app/Contents/Info.plist" <<EOF
+flags=()
+[ "${CONFIRM:-1}" = 0 ] && flags=(-D NO_CONFIRM)
+cat >"$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -30,13 +30,12 @@ cat >"$app/Contents/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
-  <key>NetcheckConfirm</key><$confirm/>
   <key>NSLocationUsageDescription</key><string>netcheck where reports this Mac's location, so you can attach it to a network you name.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>netcheck where reports this Mac's location, so you can attach it to a network you name.</string>
 </dict>
 </plist>
 EOF
-swiftc -O -o "$app/Contents/MacOS/netcheck-where" "$here/main.swift"
+swiftc -O ${flags[@]+"${flags[@]}"} -o "$app/Contents/MacOS/netcheck-where" "$here/main.swift"
 localsign=$here/../../tools/localsign/localsign.sh
 if [ -z "${SIGN_ID:-}" ] && "$localsign" list | grep -q '^netcheck-where '; then
   "$localsign" sign netcheck-where "$app" --entitlements "$here/where.entitlements"
@@ -60,6 +59,6 @@ exit "$(cat "$tmp/out.code" 2>/dev/null || echo 1)"
 EOF
 chmod 755 "$dest/netcheck-where"
 echo "installed $dest/netcheck-where (first use of 'netcheck where' asks for Location; --status never asks)"
-if [ $confirm = false ]; then
+if [ ${#flags[@]} -gt 0 ]; then
   echo "note: once allowed, any program running as you can ask it for your location without sign-off"
 fi
