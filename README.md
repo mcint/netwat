@@ -35,6 +35,10 @@ netcheck history diff       # what changed between the last two runs, rows and r
 
 **Settings** resolve as built-in < `~/.config/netcheck/config.json` < `NETCHECK_<KEY>` < flag, and every layer can switch a setting either way (`"log": false`, `NETCHECK_LOG=1`, `--no-log`). Logging is on by default and goes to `~/.local/state/netcheck/history.db` (`$NETCHECK_DB` overrides it). Named profiles go in `config.json` under `profiles` (schema in the spec). Exit codes: 0 ok, 1 warn, 2 broken, 3 usage.
 
+## Location (macOS, optional)
+
+`helper/where/build.sh` builds and installs `netcheck where`, a small signed app that holds the Location permission so your terminal doesn't need it. Then `netcheck place save home --where` stores a fix with the network. Without it, `place` works from the network alone.
+
 ## Extending
 
 `netcheck foo` runs `netcheck-foo`. It looks first in `~/.config/netcheck/libexec/`, ignoring files that are group- or world-writable, then on `PATH`. The plugin gets `NETCHECK_VERSION`, `NETCHECK_DB` and `NETCHECK_LOG_FILE` in its environment.

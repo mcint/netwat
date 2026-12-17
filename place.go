@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
@@ -161,6 +162,44 @@ type knownNet struct {
 	Key, Place  string
 	First, Last time.Time
 	Runs        int64
+	Fix         *locFix // saved with --where
+}
+
+// locFix is one answer from the netcheck-where helper.
+type locFix struct {
+	Lat  float64 `json:"lat"`
+	Lon  float64 `json:"lon"`
+	Acc  float64 `json:"acc"`
+	SSID string  `json:"ssid"`
+	Err  string  `json:"error"`
+}
+
+func (f locFix) String() string {
+	s := fmt.Sprintf("%.5f,%.5f ±%.0fm", f.Lat, f.Lon, f.Acc)
+	if f.SSID != "" {
+		s += "  " + f.SSID
+	}
+	return s
+}
+
+// whereFix asks the helper, which may show the Location prompt: only ever on
+// an explicit --where.
+func whereFix() (*locFix, error) {
+	bin := findPlugin("where")
+	if bin == "" {
+		return nil, errors.New("no netcheck-where helper: build it with helper/where/build.sh")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--json").Output()
+	var f locFix
+	if json.Unmarshal(out, &f) == nil && f.Err != "" {
+		return nil, errors.New(f.Err)
+	}
+	if err != nil || (f.Lat == 0 && f.Lon == 0) {
+		return nil, errors.New("the netcheck-where helper gave no location")
+	}
+	return &f, nil
 }
 
 // learnStmts upserts a network and its devices; n is the number of runs to
@@ -253,7 +292,7 @@ func macOf(netid string) string {
 }
 
 func loadNets(s store) ([]knownNet, error) {
-	rows, err := s.Query("SELECT key, mac, gw, lan, dhcp, domain, place, first, last, runs FROM nets ORDER BY last DESC, key")
+	rows, err := s.Query("SELECT key, mac, gw, lan, dhcp, domain, place, first, last, runs, lat, lon, acc, ssid FROM nets ORDER BY last DESC, key")
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +309,9 @@ func loadNets(s store) ([]knownNet, error) {
 		k := knownNet{Key: colStr(r["key"]), Place: colStr(r["place"]), Runs: colInt(r["runs"])}
 		k.netFP = netFP{MAC: colStr(r["mac"]), GW: colStr(r["gw"]), LAN: colStr(r["lan"]),
 			DHCP: colStr(r["dhcp"]), Domain: colStr(r["domain"]), Devs: by[k.Key]}
+		if r["lat"] != nil {
+			k.Fix = &locFix{Lat: colFloat(r["lat"]), Lon: colFloat(r["lon"]), Acc: colFloat(r["acc"]), SSID: colStr(r["ssid"])}
+		}
 		k.First, _ = time.Parse(time.RFC3339Nano, colStr(r["first"]))
 		k.Last, _ = time.Parse(time.RFC3339Nano, colStr(r["last"]))
 		out = append(out, k)
@@ -544,6 +586,7 @@ func nameRun(o *Opts, ni *NetInfo) (place string, notes []string) {
 
 const placeUsage = `usage: netcheck place [-v | --json]            one line: NAME ID, or just the ID if unnamed
        netcheck place save NAME [--last | --run REF] [--add] [--force]
+       netcheck place [save NAME] --where      also ask the Location helper (helper/where/build.sh)
        netcheck place list | rename OLD NEW | forget NAME
        netcheck --place=NAME                   run the checks, then name the network
 exit: 0 named · 1 unnamed or refused · 2 no network · 3 usage
@@ -560,6 +603,7 @@ func placeCmd(w io.Writer, args []string) int {
 	run := fs.String("run", "", "")
 	add := fs.Bool("add", false, "")
 	force := fs.Bool("force", false, "")
+	where := fs.Bool("where", false, "")
 	usageErr := func(msg string) int {
 		fmt.Fprintf(w, "netcheck place: %s\n%s", msg, placeUsage)
 		return 3
@@ -598,6 +642,9 @@ func placeCmd(w io.Writer, args []string) int {
 	}
 	if *last {
 		*run = "-1"
+	}
+	if *where && (*run != "" || (sub != "" && sub != "save")) {
+		return usageErr("--where is about here and now: use it with place, or place save NAME")
 	}
 	if sub == "save" || sub == "rename" {
 		if err := validPlace(pos[len(pos)-1]); err != nil {
@@ -668,6 +715,18 @@ func placeCmd(w io.Writer, args []string) int {
 		for _, n := range notes {
 			fmt.Fprintln(w, termSafe(n))
 		}
+		if *where {
+			f, err := whereFix()
+			if err == nil {
+				err = s.Exec(stmt{"UPDATE nets SET lat = ?, lon = ?, acc = ?, ssid = ? WHERE key = ?",
+					[]any{f.Lat, f.Lon, f.Acc, clean(f.SSID), fp.id()}})
+			}
+			if err != nil {
+				fmt.Fprintln(w, "no location saved:", termSafe(err.Error()))
+			} else {
+				fmt.Fprintln(w, "location", termSafe(f.String()))
+			}
+		}
 		return 0
 	}
 
@@ -679,7 +738,17 @@ func placeCmd(w io.Writer, args []string) int {
 		}
 	}
 	m := matchPlace(nets, fp)
-	writePlace(w, fp, m, *verbose, *asJSON)
+	var here *locFix
+	var hereErr error
+	if *where {
+		here, hereErr = whereFix()
+	}
+	writePlace(w, fp, m, here, *verbose, *asJSON)
+	if hereErr != nil && *asJSON {
+		fmt.Fprintln(os.Stderr, "netcheck: place:", termSafe(hereErr.Error()))
+	} else if hereErr != nil {
+		fmt.Fprintln(w, "  here     unknown:", termSafe(hereErr.Error()))
+	}
 	switch {
 	case m.Name != "":
 		return 0
@@ -720,12 +789,18 @@ func relabel(s store, from, to string) error {
 	return s.Exec(st...)
 }
 
-func writePlace(w io.Writer, fp netFP, m placeMatch, verbose, asJSON bool) {
+func writePlace(w io.Writer, fp netFP, m placeMatch, here *locFix, verbose, asJSON bool) {
 	if asJSON {
 		out := map[string]any{"place": m.Name, "inferred": m.Inferred, "why": m.Why, "id": fp.id(), "strong": strongID(fp.id()),
 			"mac": fp.MAC, "gateway": fp.GW, "lan": fp.LAN, "dhcp": fp.DHCP, "domain": fp.Domain, "devices": append([]string{}, fp.Devs...)}
 		if m.Net != nil {
 			out["runs"], out["first"], out["last"] = m.Net.Runs, m.Net.First, m.Net.Last
+			if f := m.Net.Fix; f != nil {
+				out["lat"], out["lon"], out["acc"], out["ssid"] = f.Lat, f.Lon, f.Acc, f.SSID
+			}
+		}
+		if here != nil {
+			out["here"] = map[string]any{"lat": here.Lat, "lon": here.Lon, "acc": here.Acc, "ssid": here.SSID}
 		}
 		_ = json.NewEncoder(w).Encode(out)
 		return
@@ -734,13 +809,16 @@ func writePlace(w io.Writer, fp netFP, m placeMatch, verbose, asJSON bool) {
 		fmt.Fprint(w, l, " ")
 	}
 	fmt.Fprintln(w, termSafe(strings.ReplaceAll(fp.id(), " ", "_"))) // always one field
-	if !verbose || fp.id() == "none" {
-		return
-	}
 	row := func(k, v string) {
 		if v != "" {
 			fmt.Fprintf(w, "  %-8s %s\n", k, termSafe(v))
 		}
+	}
+	if here != nil {
+		row("here", here.String())
+	}
+	if !verbose || fp.id() == "none" {
+		return
 	}
 	row("why", m.Why)
 	row("lan", fp.LAN)
@@ -749,6 +827,9 @@ func writePlace(w io.Writer, fp netFP, m placeMatch, verbose, asJSON bool) {
 	row("devices", fmt.Sprintf("%d with a lasting MAC", len(fp.Devs)))
 	if k := m.Net; k != nil {
 		row("seen", fmt.Sprintf("%d runs, %s to %s", k.Runs, k.First.Local().Format("2006-01-02"), k.Last.Local().Format("2006-01-02")))
+		if k.Fix != nil {
+			row("saved at", k.Fix.String())
+		}
 	}
 	if m.Name == "" {
 		row("name it", "netcheck place save NAME")

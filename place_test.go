@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -377,5 +379,56 @@ func TestPlaceLearnsFromOldRawOutput(t *testing.T) {
 	if k := nets[0]; k.LAN != "192.168.1.0/24" || k.GW != "192.168.1.1" || k.Domain != "Home" || k.Runs != 1 ||
 		!reflect.DeepEqual(k.Devs, []string{devTV, devNAS}) {
 		t.Errorf("learned %+v", k)
+	}
+}
+
+// fakeWhere installs a netcheck-where plugin in a temp HOME; no test asks for Location.
+func fakeWhere(t *testing.T, script string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".config", "netcheck", "libexec")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "netcheck-where"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlaceWhere(t *testing.T) {
+	isolate(t)
+	at(t, homeFP())
+	fakeWhere(t, `echo '{"lat":37.76,"lon":-122.41,"acc":65,"ssid":"TestNet"}'`)
+	if out := mustPlace(t, "save", "home", "--where"); !strings.Contains(out, "37.76000,-122.41000 ±65m") {
+		t.Errorf("save --where: %s", out)
+	}
+	if out := mustPlace(t, "-v"); !strings.Contains(out, "37.76000,-122.41000") || !strings.Contains(out, "TestNet") {
+		t.Errorf("the stored fix shows under -v:\n%s", out)
+	}
+	if out := mustPlace(t); strings.Contains(out, "37.7") {
+		t.Errorf("the simple form stays simple: %q", out)
+	}
+	mustPlace(t, "save", "home") // saving again keeps the fix
+	if out := mustPlace(t, "--json"); !strings.Contains(out, `"lat":37.76`) {
+		t.Errorf("json: %s", out)
+	}
+	// a past run was somewhere else: today's fix must not be attached to it
+	if _, code := placeOut(t, "save", "home", "--last", "--where"); code != 3 {
+		t.Errorf("--last --where: exit %d, want 3", code)
+	}
+}
+
+func TestPlaceWhereUnavailable(t *testing.T) {
+	isolate(t)
+	at(t, homeFP())
+	fakeWhere(t, `echo '{"error":"Location is denied"}'; exit 1`)
+	if out := mustPlace(t, "save", "home", "--where"); !strings.Contains(out, "saved home") || !strings.Contains(out, "Location is denied") {
+		t.Errorf("the name is saved, the missing fix reported: %s", out)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if out := mustPlace(t, "--where"); !strings.Contains(out, "helper/where/build.sh") {
+		t.Errorf("no helper: say how to get it: %s", out)
 	}
 }
