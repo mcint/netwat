@@ -87,6 +87,7 @@ To hand netcheck to someone who has Go, `go run ./tools/gorun` packs the whole s
 | `internal/oui` | MAC address to vendor |
 | `internal/store` | SQLite through the `sqlite3` command or modernc |
 | `internal/linediff` | line diffs |
+| `internal/termsafe` | makes network text safe to print |
 | `helper/where` | macOS location helper (Swift) |
 | `tools/` | single-file bundler, local code signing |
 | `site/` | the project page |
@@ -100,3 +101,7 @@ go vet ./... && go test ./...
 ```
 
 Change the spec, then the tests, then the code. Commits follow Conventional Commits with a scope, each one passing on its own.
+
+## License
+
+[MIT](LICENSE)
