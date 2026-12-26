@@ -493,7 +493,7 @@ The data model sketch is in handoff §5.7.
 
 ## Examples
 
-The selection examples live in one table (`examples.go`). A golden test parses every example and checks its canonical form and expansion (`testdata/examples.golden`, refreshed with `go test -run Examples -update`). The same table prints in `netcheck help select`, with the forms that need no quoting first.
+The selection examples live in one table (`internal/app/examples.go`). A golden test parses every example and checks its canonical form and expansion (`internal/app/testdata/examples.golden`, refreshed with `go test ./internal/app -run Examples -update`). The same table prints in `netcheck help select`, with the forms that need no quoting first.
 
 ## Open questions
 

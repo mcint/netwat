@@ -18,10 +18,10 @@ Never-wait network triage: every probe runs concurrently with a hard cap, rows s
 
 ```sh
 go vet ./... && go test ./...
-go build -o ~/bin/netcheck .
+go build -o ~/bin/netcheck ./cmd/netcheck
 ```
 
-The parser fixtures are hand-written. Real macOS captures go in `testdata/`, with MACs and public IPs scrubbed.
+The parser fixtures are hand-written. Real macOS captures go in `internal/app/testdata/`, with MACs and public IPs scrubbed.
 
 ## Rules
 
@@ -31,7 +31,7 @@ The parser fixtures are hand-written. Real macOS captures go in `testdata/`, wit
 4. **Spec → test → code.** A user-visible change edits `docs/specs/cli.md` in the same commit or an earlier one. Parser changes ship with fixtures.
 5. **Commits:** Conventional with a scope (`feat(dns,print): …`), small, each passing vet and test.
 6. **Grammar and symmetry:** run the symmetry checklist (`docs/research/2026-12-10-cli-meta-structure.md` §5) on every new word or flag: does it have a dual, a negation, a canonical spelling, a single axis, provenance, an explicit empty outcome? Selection syntax follows `docs/research/2026-12-10-urn-scoping.md`: one sigil per edge kind, and shell-safe common paths.
-7. **Versioning:** bump `baseVersion` in `version.go` with every landed change, at least the patch. Builds append `+<rev>[.dirty]` automatically. `-ldflags "-X main.devN=$(git rev-list --count HEAD)"` adds `.devN`.
+7. **Versioning:** bump `baseVersion` in `internal/app/version.go` with every landed change, at least the patch. Builds append `+<rev>[.dirty]` automatically. `-ldflags "-X main.devN=$(git rev-list --count HEAD)"` adds `.devN`.
 
 ## VCS
 

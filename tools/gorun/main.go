@@ -52,7 +52,10 @@ func main() {
 	fmt.Printf("%s: %d files, %d KB, rev %s\n", *out, n, len(src)/1024, *rev)
 }
 
-var goLine = regexp.MustCompile(`(?m)^go [0-9.]+$`)
+var (
+	goLine  = regexp.MustCompile(`(?m)^go [0-9.]+$`)
+	modLine = regexp.MustCompile(`(?m)^module \S+$`)
+)
 
 // pack returns the bundle for the module at dir and how many files it holds.
 func pack(dir, rev string) ([]byte, int, error) {
@@ -64,13 +67,13 @@ func pack(dir, rev string) ([]byte, int, error) {
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && rel != "testdata" && !strings.HasPrefix(rel, "testdata/") {
+			if top, _, _ := strings.Cut(rel, "/"); top != "." && top != "cmd" && top != "internal" {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		// store_modernc.go is left out: without it the module has no dependencies
-		if rel == "store_modernc.go" || !(strings.HasSuffix(rel, ".go") || strings.HasPrefix(rel, "testdata/")) {
+		if rel == "internal/store/store_modernc.go" || !(strings.HasSuffix(rel, ".go") || strings.Contains(rel, "/testdata/")) {
 			return nil
 		}
 		b, err := os.ReadFile(p)
@@ -84,11 +87,11 @@ func pack(dir, rev string) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	goVer := goLine.FindString(string(mod))
-	if files["main.go"] == "" || goVer == "" {
+	goVer, modVer := goLine.FindString(string(mod)), modLine.FindString(string(mod))
+	if files["cmd/netcheck/main.go"] == "" || goVer == "" || modVer == "" {
 		return nil, 0, fmt.Errorf("%s is not the netcheck source tree", dir)
 	}
-	files["go.mod"] = "module netcheck\n\n" + goVer + "\n"
+	files["go.mod"] = modVer + "\n\n" + goVer + "\n"
 
 	names := make([]string, 0, len(files))
 	for n := range files {

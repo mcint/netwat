@@ -7,9 +7,9 @@ Every probe runs at once under a per-probe cap (`-t`, default 2s). Rows print in
 ## Build
 
 ```sh
-go test ./... && go build -o ~/bin/netcheck .
-go build -tags modernc -o ~/bin/netcheck .                      # in-process SQLite instead of the sqlite3 CLI
-go build -ldflags "-X main.devN=$(git rev-list --count HEAD)" .  # version 0.5.5.devN+rev
+go test ./... && go build -o ~/bin/netcheck ./cmd/netcheck
+go build -tags modernc -o ~/bin/netcheck ./cmd/netcheck                      # in-process SQLite instead of the sqlite3 CLI
+go build -ldflags "-X main.devN=$(git rev-list --count HEAD)" ./cmd/netcheck  # version 0.5.5.devN+rev
 ```
 
 One file to hand someone who has Go (nothing to download, readable source, tests included):

@@ -1,4 +1,4 @@
-module netcheck
+module github.com/mcint/netcheck
 
 go 1.22.12
 

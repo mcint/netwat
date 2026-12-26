@@ -33,7 +33,7 @@ func TestBundleRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n < 40 || !strings.Contains(string(src), `files["place_test.go"]`) || strings.Contains(string(src), `files["store_modernc.go"]`) {
+	if n < 40 || !strings.Contains(string(src), `files["internal/app/place_test.go"]`) || strings.Contains(string(src), `files["internal/store/store_modernc.go"]`) {
 		t.Fatalf("unexpected contents (%d files)", n)
 	}
 	dir := t.TempDir()

@@ -87,7 +87,7 @@ func build(dir, bin string, selfTest bool, args []string) error {
 		return c
 	}
 	if selfTest {
-		c := goCmd(append([]string{"test"}, args[1:]...)...)
+		c := goCmd(append([]string{"test"}, withPackages(args[1:])...)...)
 		c.Stdout = os.Stdout
 		err := c.Run()
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -98,12 +98,23 @@ func build(dir, bin string, selfTest bool, args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "netcheck.go: first run, building…")
 	tmp := filepath.Join(src, "netcheck.bin")
-	c := goCmd("build", "-trimpath", "-ldflags", "-s -w -X main.bundleRev="+strings.TrimSpace(rev), "-o", tmp, ".")
+	c := goCmd("build", "-trimpath", "-ldflags", "-s -w -X main.bundleRev="+strings.TrimSpace(rev), "-o", tmp, "./cmd/netcheck")
 	c.Stdout = os.Stderr
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("build failed: %w", err)
 	}
 	return os.Rename(tmp, bin)
+}
+
+// withPackages adds ./... unless the caller named packages. It goes first:
+// go test stops reading packages at the first flag it hands to the test binary.
+func withPackages(args []string) []string {
+	for _, a := range args {
+		if strings.HasPrefix(a, "./") {
+			return args
+		}
+	}
+	return append([]string{"./..."}, args...)
 }
 
 func sources() map[string]string {
