@@ -24,7 +24,7 @@ The repo uses jj 0.41, colocated (`.jj/` beside `.git/`).
 
 ## What happened in this repo
 
-- **Where `main` is:** after landing, `main` still pointed at the first import commit (`db3b358`). jj had imported `worktree-docs-claude-spec` and moved `@` on top of it, but nothing moves `main`. Fix: `jj bookmark set main -r worktree-docs-claude-spec`.
+- **Where `main` is:** after landing, `main` still pointed at the first import commit. jj had imported `worktree-docs-claude-spec` and moved `@` on top of it, but nothing moves `main`. Fix: `jj bookmark set main -r worktree-docs-claude-spec`.
 - **Detached `HEAD`:** git showed a detached `HEAD` at `@-`. That is expected in a colocated repo, not an error.
 - **Stale bookmarks:** the agent worktrees left about eight bookmarks behind (`slice/*`, `worktree-agent-*`). Delete them as above, or keep them as history markers (they cost nothing).
 

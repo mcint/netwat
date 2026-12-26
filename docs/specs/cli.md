@@ -433,7 +433,7 @@ Contrast (Record): not logged as a run. Names and sweep results aren't stored ye
 
 **`lan dns`** asks each server (DHCP-offered, resolv.conf, and the gateway) over UDP and TCP for `example.com`, then for its software version (`version.bind`, a CHAOS-class query many servers refuse), the SOA and NS of the DHCP domain, and the name of each known address. Servers are shown separately, so disagreements are visible. It never attempts a zone transfer.
 
-Later: mDNS service browsing (what's *offered*, not only who's there), stored names, and port checks, which belong in a plugin.
+Later: what the network offers, not only who's on it ([`roadmap.md`](roadmap.md)), and stored names. Port checks belong in a plugin.
 
 ### `where` (plugin `netcheck-where`)
 

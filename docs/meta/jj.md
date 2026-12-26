@@ -55,6 +55,9 @@ This is a sample found by code search, not a survey. A similar search for agent 
 - **Costly:** every agent branch arrives as a bookmark. After two weeks there were 16 stale ones.
 - **A real miss:** four finished commits sat on an agent's branch for ten days because nothing moved `main`. A "what isn't on `main`?" check belongs at the end of each session: `jj log -r 'bookmarks() ~ ::main'`.
 
+- **Cleaning up is easy once you check:** all 16 stale branches turned out to be fully merged (`git merge-base --is-ancestor`), so their worktrees could go.
+- **Rewriting old history is where jj shines.** Taking a private file out of the first commit was one command, `jj restore --from 'root()' --into <commit> --ignore-immutable <file>`. Every later commit and bookmark followed, and `jj undo` could take it back. With git this needs `git filter-repo`.
+
 ## Still open
 
 - Stacked pull requests: worth it with one maintainer?

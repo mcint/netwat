@@ -24,7 +24,7 @@ $ netcheck
 go install github.com/mcint/netcheck/cmd/netcheck@latest
 ```
 
-Or from a checkout: `go build -o ~/bin/netcheck ./cmd/netcheck`. Run history uses the `sqlite3` command that ships with macOS; add `-tags modernc` to build SQLite in instead.
+Or from a checkout: `go build -o ~/bin/netcheck ./cmd/netcheck`. If another `netcheck` is already on your `PATH`, use a different file name, such as `-o ~/bin/mcnetcheck`. Run history uses the `sqlite3` command that ships with macOS; add `-tags modernc` to build SQLite in instead.
 
 ## What you can ask
 
