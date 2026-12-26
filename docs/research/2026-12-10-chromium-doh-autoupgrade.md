@@ -27,4 +27,4 @@ The system default resolvers are `100.100.100.100, fd7a:115c:a1e0::53` (Tailscal
 - `https://on.quad9.net`: says whether your queries reach Quad9 (not over which transport).
 - `https://1.1.1.1/help`: the same for Cloudflare, including the transport.
 
-netcheck can't observe the browser's resolver. The planned browser-path check (handoff §5.3) could still read Brave's `Local State` `dns_over_https` mode and templates, and say what the browser is *configured* to do.
+netcheck can't observe the browser's resolver. The planned browser-path check could still read Brave's `Local State` `dns_over_https` mode and templates, and say what the browser is *configured* to do.
