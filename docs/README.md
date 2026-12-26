@@ -1,0 +1,16 @@
+---
+title: netcheck docs
+date: 2026-12-26
+kind: index
+tldr: Where each kind of document lives. specs/ is the contract, research/ is what was looked up, refs/ is how-to, meta/ is about the project itself.
+---
+
+# Docs
+
+| folder | holds | start with |
+|---|---|---|
+| `specs/` | the contract; code that disagrees is a bug | [`cli.md`](specs/cli.md) |
+| `meta/` | how the project itself is built and run, as experiments with outcomes | [`growth.md`](meta/growth.md), [`jj.md`](meta/jj.md) |
+| `refs/` | short how-tos | [`jj-vs-git.md`](refs/jj-vs-git.md) |
+| `research/` | dated reports; read the `tldr` first | [`prior-art`](research/2026-12-10-prior-art.md) |
+| `sessions/` | dated working notes | |

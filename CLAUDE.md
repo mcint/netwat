@@ -13,6 +13,7 @@ Never-wait network triage: every probe runs concurrently with a hard cap, rows s
 
 - `docs/specs/cli.md`: the CLI contract, as a Cartesian spec: top-level defaults plus per-command `Contrast:` lines. A deviation without a Contrast line is a spec bug.
 - `docs/sessions/2026-12-10-chat-handoff.md`: origin, what's verified, the principles (§4), the layer and symptom model (§6), and the backlog (§5).
+- `docs/meta/growth.md`: why the code is split the way it is, and when a part becomes its own `netcheck-<name>` binary.
 
 ## Build / test
 
