@@ -336,3 +336,25 @@ func TestHistoryDiffSameRun(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, got)
 	}
 }
+
+// Stored text came from the network (PTR names, DHCP domains, command output):
+// nothing history prints may carry a live escape sequence.
+func TestHistoryEscapesStoredText(t *testing.T) {
+	isolate(t)
+	evil := "x\x1b]0;pwned\x07\u009b2J"
+	ni := &NetInfo{GW4: evil, DHCP: &DHCP{Domain: "\x1b[2J"}}
+	r1 := []Result{{Section: "arp", Kind: "neigh", Name: "gone" + evil, Status: Info, Detail: evil},
+		{Section: "arp", Kind: "gateway", Name: "same" + evil, Status: Info, Detail: "a"}}
+	r2 := []Result{{Section: "arp", Kind: "gateway", Name: "same" + evil, Status: Info, Detail: evil}}
+	saveRun(sampleOpts(RawCmd{Cmd: "dns-sd", Out: "one\n"}), ni, r1, Verdict{notes: []string{evil}}, 0)
+	saveRun(sampleOpts(RawCmd{Cmd: "dns-sd", Out: evil + "\ntwo\n"}), ni, r2, Verdict{notes: []string{evil}}, 0)
+	for _, args := range [][]string{{"diff"}, {}, {"-by-net"}} {
+		got, code := historyOut(t, args...)
+		if code != 0 || got == "" {
+			t.Fatalf("%v: exit %d %q", args, code, got)
+		}
+		if strings.ContainsAny(got, "\x1b\x07\u009b") {
+			t.Errorf("history %v printed a control character:\n%q", args, got)
+		}
+	}
+}

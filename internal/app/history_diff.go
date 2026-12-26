@@ -89,7 +89,7 @@ func writeDiff(w io.Writer, s store.Store, a, b int64) error {
 			return err
 		}
 		ts, _ := time.Parse(time.RFC3339Nano, store.Str(rows[0]["ts"]))
-		head[i] = fmt.Sprintf("run %d (%s, net %s)", id, ts.Format("2006-01-02 15:04:05"), store.Str(rows[0]["netid"]))
+		head[i] = fmt.Sprintf("run %d (%s, net %s)", id, ts.Format("2006-01-02 15:04:05"), termSafe(store.Str(rows[0]["netid"])))
 	}
 	fmt.Fprintf(w, "%s → %s\n", head[0], head[1])
 
@@ -196,7 +196,7 @@ func writeRowDiff(w io.Writer, a, b map[string][]diffRow) bool {
 			case !ok:
 				lines = append(lines, "  - "+rowText(ra))
 			case ra.status != rb.status || ra.detail != rb.detail:
-				l := "  ~ " + ra.label + ": " + ra.status
+				l := "  ~ " + termSafe(ra.label) + ": " + ra.status
 				if ra.status != rb.status {
 					l += " → " + rb.status
 				}
@@ -221,9 +221,9 @@ func writeRowDiff(w io.Writer, a, b map[string][]diffRow) bool {
 }
 
 func rowText(r diffRow) string {
-	t := r.label + ": " + r.status
+	t := termSafe(r.label) + ": " + r.status
 	if r.detail != "" {
-		t += " " + r.detail
+		t += " " + termSafe(r.detail)
 	}
 	return t
 }
@@ -279,6 +279,6 @@ func writeRawDiff(w io.Writer, a, b map[string]diffRaw, ida, idb int64) bool {
 		return false
 	}
 	fmt.Fprintln(w, "── raw")
-	fmt.Fprint(w, sb.String())
+	fmt.Fprint(w, termSafeLines(sb.String()))
 	return true
 }

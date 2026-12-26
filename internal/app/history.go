@@ -471,7 +471,7 @@ func historyCmd(w io.Writer, args []string) int {
 			if p := names[a.net]; p != "" {
 				own += "  place " + p
 			}
-			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s%s\n", trunc(a.id, 20), trunc(orDash(a.dom), 10), a.runs,
+			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s%s\n", trunc(termSafe(a.id), 20), trunc(orDash(termSafe(a.dom)), 10), a.runs,
 				100*float64(a.bad)/float64(a.runs), a.last.Format("2006-01-02 15:04"), medians(a.dns), own)
 		}
 		return 0
@@ -491,8 +491,8 @@ func historyCmd(w io.Writer, args []string) int {
 		for c, v := range dnsMS(rr.Results) {
 			dm[c] = []float64{v}
 		}
-		fmt.Fprintf(w, "%s  %-18s exit %d  %-40s %s%s\n", rr.TS.Format("01-02 15:04"), trunc(rr.NetID, 18),
-			rr.Exit, trunc(note, 40), medians(dm), runTags[rr.ID])
+		fmt.Fprintf(w, "%s  %-18s exit %d  %-40s %s%s\n", rr.TS.Format("01-02 15:04"), trunc(termSafe(rr.NetID), 18),
+			rr.Exit, trunc(termSafe(note), 40), medians(dm), runTags[rr.ID])
 	}
 	return 0
 }
