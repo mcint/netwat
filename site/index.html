@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netcheck</title>
+<meta name="description" content="A command-line tool that runs every network check at once and names the layer that's broken.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--dim:light-dark(#5d5b66,#a5a3b5);--line:light-dark(#d9d8e0,#2c2e42);--field:#1d2bd8;--on:#fff;--bad:#ffd84d;--accent:light-dark(#1d2bd8,#9aa3ff);--soft:light-dark(#f3f3f8,#161828)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Inter,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2{font-family:Spectral,Charter,"Iowan Old Style",Georgia,serif;font-weight:500;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,52px);max-width:17ch}
+h2{font-size:clamp(26px,3.2vw,36px);margin-bottom:16px}
+p{max-width:64ch;margin:0 0 16px}
+a{color:var(--accent)}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-size:.9em;overflow-wrap:anywhere}
+pre{margin:0;padding:18px 20px;background:var(--soft);border-radius:6px;font-size:14px;line-height:1.6;overflow-x:auto}
+.band{padding:clamp(36px,5vw,72px) max(5vw,16px,calc((100vw - 1160px)/2))}
+.field{background:var(--field);color:var(--on)}
+.field p{color:#e4e6ff;margin-top:18px}
+.path{list-style:none;margin:32px 0 0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:26px}
+.path li{position:relative;border:1.5px solid #fff;border-radius:6px;padding:14px 14px 12px;min-height:112px}
+.path li+li::before{content:"";position:absolute;right:100%;top:50%;width:27px;border-top:1.5px solid #fff}
+.path b{display:block;line-height:1.2}
+.path span{display:block;font-size:14px;color:#e4e6ff;margin-top:6px}
+.path .bad{background:var(--bad);border-color:var(--bad);color:#14110f}
+.path .bad span{color:#14110f}
+fieldset{border:0;margin:28px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
+legend{padding:0;margin-bottom:10px}
+label{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:1.5px solid #fff;border-radius:22px;cursor:pointer}
+label:has(:checked){background:#fff;color:var(--field)}
+label:has(:focus-visible){outline:3px solid var(--bad);outline-offset:2px}
+input{accent-color:var(--field);margin:0}
+output{display:block;margin-top:22px;font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;min-height:3em}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:start}
+table{border-collapse:collapse;width:100%}
+td,th{text-align:left;padding:12px 16px 12px 0;border-top:1px solid var(--line);vertical-align:top}
+.stages{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.stages li{border-top:3px solid var(--accent);padding-top:12px}
+.stages .next{border-top-style:dashed}
+.stages p{font-size:16px;color:var(--dim);margin:6px 0 0}
+.note{font-size:15px;color:var(--dim);margin-top:12px}
+hr{border:0;border-top:1px solid var(--line);margin:0 max(5vw,16px,calc((100vw - 1160px)/2))}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}.path{grid-template-columns:minmax(0,1fr);gap:16px}.path li{min-height:0}.path li+li::before{right:auto;left:24px;top:-17px;width:0;height:16px;border-top:0;border-left:1.5px solid #fff}.stages{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.stages{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="band field">
+  <h1>Find the layer of your network that’s broken</h1>
+  <p>netcheck is a command-line tool that runs every check at once, never waits past a hard cap, and tells you the likely culprit and what to try next.</p>
+  <ol class="path" id="path">
+    <li data-k="app"><b>Your app</b><span>browser, ssh, curl</span></li>
+    <li data-k="os"><b>System resolver</b><span>what the OS uses for names</span></li>
+    <li data-k="wifi"><b>Wi-Fi and link</b><span>signal, address, DHCP</span></li>
+    <li data-k="lan" class="bad"><b>Router and its DNS</b><span>gateway, local names</span></li>
+    <li data-k="net"><b>Way out</b><span>captive portals, routes</span></li>
+    <li data-k="pub"><b>Public DNS</b><span>Quad9, Cloudflare</span></li>
+  </ol>
+  <fieldset id="cases">
+    <legend>Break something:</legend>
+    <label><input type="radio" name="c" id="c-lan" value="lan" checked> Router’s DNS is down</label>
+    <label><input type="radio" name="c" id="c-wifi" value="wifi"> Weak Wi-Fi</label>
+    <label><input type="radio" name="c" id="c-pub" value="pub"> Public DNS is blocked</label>
+    <label><input type="radio" name="c" id="c-ok" value="ok"> Nothing</label>
+  </fieldset>
+  <output id="say" for="cases">→ DHCP/LAN DNS server failing — bypass it (public or stub upstream)</output>
+</header>
+
+<main>
+<section class="band two">
+  <div>
+    <h2>One command, one answer</h2>
+    <p>A dead server can’t hold up the rest. Each check has its own time limit, and rows print in a fixed order, so two runs are easy to compare.</p>
+    <p>Add <code>--explain</code> and every row shows the ordinary command that digs deeper, such as <code>dig</code>, <code>ping</code> or <code>route</code>.</p>
+  </div>
+  <div>
+<pre>$ netcheck
+✓ REACH tcp4 quad9          18.3ms  9.9.9.9:443
+✓ REACH icmp4 gateway        3.7ms  192.168.42.1
+✓ REACH captive apple       26.4ms  none
+✓ DNS   system              12.0ms  example.com → 104.20.23.154 +3
+✗ DNS   lan 192.168.42.1            example.com  timeout
+✓ DNS   quad9 9.9.9.9       16.7ms  example.com → 172.66.147.243 +3
+  → DHCP/LAN DNS server failing — bypass it</pre>
+    <p class="note">Shortened, with example addresses.</p>
+  </div>
+</section>
+<hr>
+<section class="band two">
+  <div>
+    <h2>See what else is on the network</h2>
+    <p><code>netcheck lan</code> lists devices with their maker, who reported them, and when they were first and last seen. It sends nothing: it reads tables your computer already keeps, plus the copies saved by past runs.</p>
+    <p>Asking for names or sweeping for quiet devices is a separate flag, and sweeping is refused on a network you haven’t named.</p>
+  </div>
+  <div>
+<pre>$ netcheck lan
+ip             vendor     name       sources   first  last
+192.168.42.1   SmartRG    (gateway)  arp,log   16d    now
+192.168.42.5   PhilipsL   -          arp,log   16d    now
+192.168.42.23  private    -          log       3h     3h</pre>
+    <p class="note">Some columns left out, with example devices.</p>
+  </div>
+</section>
+<hr>
+<section class="band">
+  <h2>Questions it answers</h2>
+  <table>
+    <tr><td>Is it only DNS, or only this name?</td><td><code>netcheck dns github.com</code></td></tr>
+    <tr><td>Is it only IPv6?</td><td><code>netcheck reach:v6</code></td></tr>
+    <tr><td>What changed since the last run?</td><td><code>netcheck history diff</code></td></tr>
+    <tr><td>Have I been on this network before?</td><td><code>netcheck place</code></td></tr>
+    <tr><td>What does the router’s DNS server know?</td><td><code>netcheck lan dns</code></td></tr>
+  </table>
+</section>
+<hr>
+<section class="band">
+  <h2>How it grew</h2>
+  <p>Each step was forced by a specific problem with the one before.</p>
+  <ol class="stages">
+    <li><b>Shell script</b><p>One slow server stalled everything after it.</p></li>
+    <li><b>Flat Go program</b><p>All checks at once, until 50 files shared one namespace.</p></li>
+    <li><b>Several packages</b><p>Where it is now, with room for more than one binary.</p></li>
+    <li class="next"><b>Separate components</b><p>For parts that need their own permission. The macOS location helper is the first.</p></li>
+  </ol>
+  <p style="margin-top:28px"><a href="https://github.com/mcint/netcheck/blob/main/docs/meta/growth.md">The longer story</a>, and <a href="https://github.com/mcint/netcheck/blob/main/docs/meta/jj.md">notes on using jj for version control</a>.</p>
+</section>
+</main>
+<footer class="band field" id="install">
+  <h2>Install</h2>
+  <pre style="background:#1421a8;color:#fff">go install github.com/mcint/netcheck/cmd/netcheck@latest</pre>
+  <p>macOS first; Linux and WSL2 are supported. Run history, including MAC addresses, stays on your machine.</p>
+  <p><a style="color:#fff" href="https://github.com/mcint/netcheck">Source on GitHub</a> · <a style="color:#fff" href="https://github.com/mcint/netcheck/blob/main/docs/specs/cli.md">Full command reference</a></p>
+</footer>
+<script>
+{
+  // verdict strings are netcheck's own (internal/app/main.go, func verdict)
+  const says = {
+    lan: "→ DHCP/LAN DNS server failing — bypass it (public or stub upstream)",
+    wifi: "→ Wi-Fi weak signal or not associated (netcheck wifi -v)",
+    pub: "→ public resolvers unreachable directly, but the system path works — outbound DNS to the internet filtered? (netcheck dns:public -v)",
+    ok: "→ all good",
+  };
+  const show = () => {
+    const c = document.querySelector("#cases :checked").value;
+    for (const li of document.querySelectorAll("#path li")) li.classList.toggle("bad", li.dataset.k === c);
+    document.getElementById("say").textContent = says[c];
+  };
+  document.getElementById("cases").addEventListener("change", show);
+  show();
+}
+</script>
+</body>
+</html>
