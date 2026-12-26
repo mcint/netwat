@@ -402,6 +402,38 @@ Contrast (Record): names and learned networks live in `history.db`. `place` scan
 
 **Not a trust signal:** a gateway MAC can be copied. Use a place to label and compare, never to relax security.
 
+### `lan`: what else is on this network
+
+Lists the devices on the network you're on: address, MAC, vendor, who reported them, and when. Contrast (Selection): takes no phases or probe filters.
+
+**The default sends nothing.** It reads the kernel's neighbour tables and the copies that every logged run kept in history, so past visits are already covered.
+
+| command | shows | sends |
+|---|---|---|
+| `lan` | devices in the tables now, or seen in the last 24 hours | nothing |
+| `lan --since 7d` · `lan --all` | the same, further back · everything ever seen here | nothing |
+| `lan --net REF` | another network, from history: a place name or an ID from `place list` | nothing |
+| `lan --names` | adds names, by asking the LAN's DNS server for each address | 1 DNS query per address |
+| `lan --sweep` | first nudges every address in the range, so quiet devices show up | 1 UDP datagram (port 9) per address, plus the ARP requests that causes |
+| `lan dns` | each LAN DNS server: what it answers, and which names it knows | about 6 queries per server, plus 1 per known address |
+
+- **Sources** name who reported a device: `arp`, `ndp` (the tables now), `log` (history), `ptr` (a DNS name). Roles (`gateway`, `dhcp`, `dns`) come from the DHCP lease and the route.
+- **`now` means "in the table now"**, not "online": the kernel keeps entries for minutes after a device leaves. Addresses that were asked for and didn't answer are only counted, in the footer.
+- **One device, several addresses:** rows are per MAC, with IPv4 first. A device with a private MAC says `private`, and may appear again under a new MAC when it rotates.
+- **Which network:** history is matched by the same ID as `place`. A network with only a weak `lan:` ID has no history.
+- **Exit codes:** 0 listed, 1 nothing to list or refused, 2 no network, 3 usage. `--json` prints one object per device.
+
+**Limits on what's sent**, because probes have a footprint and home routers are fragile:
+- Only private addresses inside the interface's own range are ever contacted. A public DNS server offered by DHCP is listed as skipped.
+- Queries go one at a time, 20 ms apart. After 3 timeouts in a row the rest are skipped, and the output says so. The whole command stops after 10 s with what it has.
+- `--sweep` covers at most 1024 addresses (a /22). It's refused on a network you haven't named, since that may be someone else's: `place save NAME` first, or `--force`.
+
+Contrast (Record): not logged as a run. Names and sweep results aren't stored yet.
+
+**`lan dns`** asks each server (DHCP-offered, resolv.conf, and the gateway) over UDP and TCP for `example.com`, then for its software version (`version.bind`, a CHAOS-class query many servers refuse), the SOA and NS of the DHCP domain, and the name of each known address. Servers are shown separately, so disagreements are visible. It never attempts a zone transfer.
+
+Later: mDNS service browsing (what's *offered*, not only who's there), stored names, and port checks, which belong in a plugin.
+
 ### `where` (plugin `netcheck-where`)
 
 Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it (see Signing) and installs it in `~/.config/netcheck/libexec/`.
@@ -479,6 +511,7 @@ Gives each app its own lasting identity on this Mac, with no Apple account. macO
 | `config`, every setting in every layer | done (0.5.21) |
 | `where` policy, hotspot detection, 5-minute sign-off | done (0.5.22) |
 | gorun single-file bundle, `--self-test` | done (0.5.17) |
+| `lan`: devices now and from history, `--names`, `--sweep`, `lan dns` | done (0.5.26) |
 | IP range tinting | concept |
 
 ## Parked: the resolver (separate binary)

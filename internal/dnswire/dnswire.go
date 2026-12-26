@@ -25,9 +25,9 @@ import (
 
 const (
 	TypeA     uint16 = 1
-	qtNS      uint16 = 2
+	TypeNS    uint16 = 2
 	qtCNAME   uint16 = 5
-	qtSOA     uint16 = 6
+	TypeSOA   uint16 = 6
 	TypePTR   uint16 = 12
 	qtMX      uint16 = 15
 	TypeTXT   uint16 = 16
@@ -45,7 +45,7 @@ var rrTypes = []struct {
 	code uint16
 }{
 	{"A", TypeA}, {"AAAA", TypeAAAA}, {"HTTPS", TypeHTTPS}, {"SVCB", qtSVCB}, {"TXT", TypeTXT},
-	{"MX", qtMX}, {"NS", qtNS}, {"CNAME", qtCNAME}, {"SOA", qtSOA}, {"CAA", qtCAA},
+	{"MX", qtMX}, {"NS", TypeNS}, {"CNAME", qtCNAME}, {"SOA", TypeSOA}, {"CAA", qtCAA},
 }
 
 // LookupType looks a type name up, case-insensitively; canon is its upper-case name.
@@ -198,7 +198,7 @@ func readRR(b []byte, off int) (RR, int, error) {
 			rr.TXT = append(rr.TXT, string(rd[i+1:i+1+l]))
 			i += 1 + l
 		}
-	case TypePTR, qtNS, qtCNAME:
+	case TypePTR, TypeNS, qtCNAME:
 		t, end, err := readName(b, off)
 		if err != nil {
 			return rr, 0, err
@@ -225,7 +225,7 @@ func readRR(b []byte, off int) (RR, int, error) {
 				return rr, 0, err
 			}
 		}
-	case qtSOA:
+	case TypeSOA:
 		m, end, err := readName(b, off)
 		if err != nil {
 			return rr, 0, err
@@ -324,7 +324,7 @@ func (rr RR) summary() string {
 		return fmt.Sprintf("%d %s", rr.Pref, rr.Target)
 	case qtSVCB, TypeHTTPS:
 		return strings.Join(append([]string{fmt.Sprint(rr.Pref), rr.Target}, rr.Params...), " ")
-	case qtSOA:
+	case TypeSOA:
 		return fmt.Sprintf("%s serial %d", rr.Target, rr.Serial)
 	case qtCAA:
 		return fmt.Sprintf("%d %s %s", rr.Flags, rr.Tag, strconv.Quote(rr.Value))

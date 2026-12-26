@@ -131,6 +131,8 @@ func cli(args []string) int {
 		return runOUI(args)
 	case "place":
 		return runPlace(args)
+	case "lan":
+		return runLAN(args)
 	case "config":
 		return runConfig(args)
 	case "version":
@@ -155,7 +157,7 @@ func cli(args []string) int {
 // With no command word it returns "netcheck" (the bare default run).
 func splitCommand(args []string) (string, []string) {
 	takesValue := map[string]bool{"t": true, "timeout": true, "name": true, "server": true, "profile": true,
-		"p": true, "order": true, "focus": true, "iface": true, "i": true, "phases": true, "place": true, "run": true}
+		"p": true, "order": true, "focus": true, "iface": true, "i": true, "phases": true, "place": true, "run": true, "since": true, "net": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -233,6 +235,8 @@ commands
   place      which known network is this? one line: NAME ID (ID alone if unnamed)
   +NAME      tag this run with where you are, one-off (place +NAME: tag without checks)
   place save NAME   name this network (--last: the last logged one, no scan);  place list
+  lan        devices on this network, now and from history; sends nothing (--names, --sweep do)
+  lan dns    each LAN DNS server: what it answers, which names it knows
   history diff [A] [B]   rows + raw command output that changed (default: last two runs)
   oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
   config     every setting and the layer that set it;  config set KEY VALUE

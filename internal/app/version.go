@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const baseVersion = "0.5.25"
+const baseVersion = "0.5.26"
 
 var version = baseVersion // Main replaces it with the stamped form
 
