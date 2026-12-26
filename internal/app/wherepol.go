@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 // ---------------------------------------------------------------- hotspots
@@ -92,10 +93,10 @@ func loadFixes(s store.Store) (map[string][]fixNote, error) {
 	}
 	out := map[string][]fixNote{}
 	for _, r := range rows {
-		f := fixNote{Net: store.Str(r["net"]), Tag: store.Str(r["tag"]), locFix: locFix{Err: store.Str(r["err"]), SSID: store.Str(r["ssid"])}}
-		f.At, _ = time.Parse(time.RFC3339Nano, store.Str(r["ts"]))
-		if r["lat"] != nil {
-			f.Lat, f.Lon, f.Acc = store.Float(r["lat"]), store.Float(r["lon"]), store.Float(r["acc"])
+		f := fixNote{Net: r.RawUnsafeToPrint("net"), Tag: r.Str("tag"), locFix: locFix{Err: r.Str("err"), SSID: r.Str("ssid")}}
+		f.At, _ = time.Parse(time.RFC3339Nano, r.Str("ts"))
+		if !r.Null("lat") {
+			f.Lat, f.Lon, f.Acc = r.Float("lat"), r.Float("lon"), r.Float("acc")
 		} else if f.Err == "" {
 			f.Err = "no location"
 		}
@@ -249,13 +250,13 @@ func whereRun(ctx context.Context, w io.Writer, o *Opts, ni *NetInfo, v Verdict,
 	}
 	s, err := openHistory(dbPath())
 	if err != nil {
-		say("%s", termSafe(err.Error()))
+		say("%s", termsafe.Line(err.Error()))
 		return
 	}
 	defer s.Close()
 	nets, err := loadNets(s)
 	if err != nil {
-		say("%s", termSafe(err.Error()))
+		say("%s", termsafe.Line(err.Error()))
 		return
 	}
 	k := matchPlace(nets, fp).Net
@@ -286,7 +287,7 @@ func whereRun(ctx context.Context, w io.Writer, o *Opts, ni *NetInfo, v Verdict,
 	if err != nil {
 		msg = "no location: " + err.Error()
 	}
-	say("%s", termSafe(msg))
+	say("%s", termsafe.Line(msg))
 }
 
 // takeFix asks the helper and records the attempt. A location is attached to

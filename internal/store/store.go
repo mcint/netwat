@@ -22,7 +22,7 @@ type Store interface {
 	// Exec runs the statements in order inside one transaction: all or none.
 	Exec(stmts ...Stmt) error
 	// Query runs one statement and returns its rows; no rows is an empty slice.
-	Query(sql string, args ...any) ([]map[string]any, error)
+	Query(sql string, args ...any) ([]Row, error)
 	Close() error
 }
 
@@ -33,50 +33,6 @@ type Stmt struct {
 }
 
 func Open(path string) (Store, error) { return openBackend(path) }
-
-// Str, Int and Float read a result column whatever the backend
-// decoded it as.
-func Str(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return x
-	case []byte:
-		return string(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64)
-	}
-	return fmt.Sprint(v)
-}
-
-func Int(v any) int64 {
-	switch x := v.(type) {
-	case int64:
-		return x
-	case float64:
-		return int64(x)
-	case string:
-		n, _ := strconv.ParseInt(x, 10, 64)
-		return n
-	}
-	return 0
-}
-
-func Float(v any) float64 {
-	switch x := v.(type) {
-	case int64:
-		return float64(x)
-	case float64:
-		return x
-	case string:
-		f, _ := strconv.ParseFloat(x, 64)
-		return f
-	}
-	return 0
-}
 
 // bindLiterals replaces each ? placeholder in sql (outside string literals,
 // quoted identifiers and comments) with the SQL literal for the next arg.

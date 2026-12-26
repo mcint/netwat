@@ -64,7 +64,7 @@ func count(t *testing.T, s store.Store, table string) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.Int(rows[0]["n"])
+	return rows[0].Int("n")
 }
 
 func TestImportJSONLOnce(t *testing.T) {
@@ -98,8 +98,8 @@ func TestImportJSONLOnce(t *testing.T) {
 	}
 	rows, _ := s.Query("SELECT netid, dhcp_domain, exit, notes, dur_ms FROM runs ORDER BY id LIMIT 1")
 	r := rows[0]
-	if store.Str(r["netid"]) != "aa:bb:cc:00:00:01" || store.Str(r["dhcp_domain"]) != "home.lan" ||
-		store.Int(r["exit"]) != 0 || store.Str(r["notes"]) != `["all good"]` || store.Float(r["dur_ms"]) != 812.5 {
+	if r.Str("netid") != "aa:bb:cc:00:00:01" || r.Str("dhcp_domain") != "home.lan" ||
+		r.Int("exit") != 0 || r.Str("notes") != `["all good"]` || r.Float("dur_ms") != 812.5 {
 		t.Errorf("first run: %v", r)
 	}
 	if fi, err := os.Stat(db); err != nil || fi.Mode().Perm() != 0o600 {
@@ -115,7 +115,7 @@ func TestMigrateIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 		rows, _ := s.Query("PRAGMA user_version")
-		if v := store.Int(rows[0]["user_version"]); v != int64(len(migrations)) {
+		if v := rows[0].Int("user_version"); v != int64(len(migrations)) {
 			t.Errorf("open %d: user_version %d, want %d", i, v, len(migrations))
 		}
 		s.Close()
@@ -159,16 +159,16 @@ func TestSaveRunDedupesRaw(t *testing.T) {
 		}
 	}
 	rows, _ := s.Query("SELECT profile, phases, netid, dhcp_domain, exit FROM runs ORDER BY id DESC LIMIT 1")
-	if r := rows[0]; store.Str(r["profile"]) != "quick" || store.Str(r["phases"]) != "reach,dns" ||
-		store.Str(r["netid"]) != "aa:bb:cc:00:00:02" || store.Str(r["dhcp_domain"]) != "cafe" || store.Int(r["exit"]) != 1 {
+	if r := rows[0]; r.Str("profile") != "quick" || r.Str("phases") != "reach,dns" ||
+		r.Str("netid") != "aa:bb:cc:00:00:02" || r.Str("dhcp_domain") != "cafe" || r.Int("exit") != 1 {
 		t.Errorf("run: %v", r)
 	}
 	rows, _ = s.Query("SELECT name FROM rows WHERE section = 'dns' LIMIT 1")
-	if store.Str(rows[0]["name"]) != rs[1].Name {
-		t.Errorf("hostile name: %q", rows[0]["name"])
+	if rows[0].RawUnsafeToPrint("name") != rs[1].Name {
+		t.Errorf("hostile name: %q", rows[0])
 	}
 	rows, _ = s.Query("SELECT r.err FROM run_raw r WHERE r.run_id = (SELECT max(id) FROM runs) AND r.cmd = 'arp -an'")
-	if store.Str(rows[0]["err"]) != "exit status 1" {
+	if rows[0].Str("err") != "exit status 1" {
 		t.Errorf("err: %v", rows)
 	}
 }

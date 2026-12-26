@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 // ---------------------------------------------------------------- paths
@@ -264,7 +265,7 @@ func migrate(s store.Store) error {
 	if len(rows) == 0 {
 		return errors.New("PRAGMA user_version returned nothing")
 	}
-	from := int(store.Int(rows[0]["user_version"]))
+	from := int(rows[0].Int("user_version"))
 	for v := from; v < len(migrations); v++ {
 		var st []store.Stmt
 		for _, q := range migrations[v] {
@@ -367,12 +368,15 @@ func loadRuns(s store.Store, n int) ([]historyRun, error) {
 	runs := make([]historyRun, len(rows))
 	idx := map[int64]int{}
 	for i, r := range rows {
-		hr := historyRun{ID: store.Int(r["id"])}
-		hr.TS, _ = time.Parse(time.RFC3339Nano, store.Str(r["ts"]))
-		hr.NetID, hr.Domain, hr.Exit = store.Str(r["netid"]), store.Str(r["dhcp_domain"]), int(store.Int(r["exit"]))
-		_ = json.Unmarshal([]byte(store.Str(r["notes"])), &hr.Notes)
-		hr.SelfMAC, hr.SelfPrivate = store.Str(r["self_mac"]), store.Int(r["self_private"]) == 1
-		hr.net = store.Str(r["net"])
+		hr := historyRun{ID: r.Int("id")}
+		hr.TS, _ = time.Parse(time.RFC3339Nano, r.Str("ts"))
+		hr.NetID, hr.Domain, hr.Exit = r.Str("netid"), r.Str("dhcp_domain"), int(r.Int("exit"))
+		_ = json.Unmarshal([]byte(r.Str("notes")), &hr.Notes)
+		for i, n := range hr.Notes { // JSON escapes hide control characters until it's decoded
+			hr.Notes[i] = termsafe.Line(n)
+		}
+		hr.SelfMAC, hr.SelfPrivate = r.Str("self_mac"), r.Int("self_private") == 1
+		hr.net = r.RawUnsafeToPrint("net")
 		j := len(rows) - 1 - i
 		runs[j], idx[hr.ID] = hr, j
 	}
@@ -385,9 +389,9 @@ func loadRuns(s store.Store, n int) ([]historyRun, error) {
 		return nil, err
 	}
 	for _, r := range rows {
-		if j, ok := idx[store.Int(r["run_id"])]; ok {
+		if j, ok := idx[r.Int("run_id")]; ok {
 			runs[j].Results = append(runs[j].Results, Result{Section: "dns", Kind: "lookup",
-				Class: store.Str(r["class"]), Status: Status(store.Str(r["status"])), MS: store.Float(r["ms"])})
+				Class: r.Str("class"), Status: Status(r.Str("status")), MS: r.Float("ms")})
 		}
 	}
 	return runs, nil
@@ -471,7 +475,7 @@ func historyCmd(w io.Writer, args []string) int {
 			if p := names[a.net]; p != "" {
 				own += "  place " + p
 			}
-			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s%s\n", trunc(termSafe(a.id), 20), trunc(orDash(termSafe(a.dom)), 10), a.runs,
+			fmt.Fprintf(w, "%-20s %-10s %5d %5.0f%%  %-16s %s%s\n", trunc(a.id, 20), trunc(orDash(a.dom), 10), a.runs,
 				100*float64(a.bad)/float64(a.runs), a.last.Format("2006-01-02 15:04"), medians(a.dns), own)
 		}
 		return 0
@@ -479,7 +483,7 @@ func historyCmd(w io.Writer, args []string) int {
 	runTags := map[int64]string{}
 	if rows, err := s.Query("SELECT run_id, tag FROM tags WHERE run_id IS NOT NULL ORDER BY rowid"); err == nil {
 		for _, r := range rows {
-			runTags[store.Int(r["run_id"])] += "  +" + store.Str(r["tag"])
+			runTags[r.Int("run_id")] += "  +" + r.Str("tag")
 		}
 	}
 	for _, rr := range recs {
@@ -491,8 +495,8 @@ func historyCmd(w io.Writer, args []string) int {
 		for c, v := range dnsMS(rr.Results) {
 			dm[c] = []float64{v}
 		}
-		fmt.Fprintf(w, "%s  %-18s exit %d  %-40s %s%s\n", rr.TS.Format("01-02 15:04"), trunc(termSafe(rr.NetID), 18),
-			rr.Exit, trunc(termSafe(note), 40), medians(dm), runTags[rr.ID])
+		fmt.Fprintf(w, "%s  %-18s exit %d  %-40s %s%s\n", rr.TS.Format("01-02 15:04"), trunc(rr.NetID, 18),
+			rr.Exit, trunc(note, 40), medians(dm), runTags[rr.ID])
 	}
 	return 0
 }

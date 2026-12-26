@@ -12,7 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 type printer struct {
@@ -38,36 +39,6 @@ func termWidth() int {
 		return n
 	}
 	return 100
-}
-
-// termSafe renders network-derived text inert before it reaches a terminal:
-// C0 controls other than tab, DEL and C1 controls (U+0080–U+009F, incl. the
-// one-byte CSI U+009B) become visible escapes, so a hostile PTR name, SSID or
-// command output can't move the cursor, retitle the window or clear the screen.
-// Invalid UTF-8 becomes U+FFFD. Apply it before adding our own colour codes.
-func termSafe(s string) string {
-	clean := true
-	for _, r := range s {
-		if r == utf8.RuneError || (r < 0x20 && r != '\t') || (r >= 0x7f && r <= 0x9f) {
-			clean = false
-			break
-		}
-	}
-	if clean {
-		return s
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case (r < 0x20 && r != '\t') || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		case r >= 0x80 && r <= 0x9f:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
-			b.WriteRune(r) // includes U+FFFD for invalid bytes
-		}
-	}
-	return b.String()
 }
 
 // visibleLen counts the columns a string takes, skipping ANSI SGR sequences.
@@ -159,13 +130,13 @@ func (p *printer) row(x Result) {
 		ms = fmt.Sprintf("%.1fms", x.MS)
 	}
 	secCode := secColor[x.Section]
-	name := fmt.Sprintf("%-24s", trunc(termSafe(x.Name), 24))
+	name := fmt.Sprintf("%-24s", trunc(termsafe.Line(x.Name), 24))
 	if p.o.Focus[x.Section] { // --focus: bright label, bold name; nothing else changes
 		secCode = "1;" + secCode
 		name = p.c("1", name)
 	}
 	sec := p.c(secCode, fmt.Sprintf("%-5s", strings.ToUpper(x.Section)))
-	det := termSafe(x.Detail)
+	det := termsafe.Line(x.Detail)
 	if p.clip && p.width > 0 { // never wrap: clip the detail to what is left of the line
 		head := visibleLen(fmt.Sprintf("%s %-5s %s %8s  ", "x", "", name, ms))
 		if room := p.width - head; room > 1 && len([]rune(det)) > room {
@@ -181,9 +152,9 @@ func (p *printer) row(x Result) {
 	switch {
 	case x.Cmd == "":
 	case p.o.Explain: // the hint on its own line, in any non-JSON mode
-		line += "\n" + p.c("2", "    $ "+termSafe(x.Cmd))
+		line += "\n" + p.c("2", "    $ "+termsafe.Line(x.Cmd))
 	case p.hints: // right-aligned at the terminal edge, dropped if it would wrap
-		hint := "# " + termSafe(x.Cmd)
+		hint := "# " + termsafe.Line(x.Cmd)
 		if pad := p.width - visibleLen(line) - visibleLen(hint); pad >= 2 {
 			line += strings.Repeat(" ", pad) + p.c("2", hint)
 		}
@@ -194,14 +165,14 @@ func (p *printer) row(x Result) {
 // raw prints each captured external command with its output, indented and dim (-vvv).
 func (p *printer) raw(cmds []RawCmd) {
 	for _, c := range cmds {
-		head := fmt.Sprintf("$ %s  (%.1fms)", termSafe(c.Cmd), c.MS)
+		head := fmt.Sprintf("$ %s  (%.1fms)", termsafe.Line(c.Cmd), c.MS)
 		if c.Err != "" {
-			head += " " + termSafe(c.Err)
+			head += " " + termsafe.Line(c.Err)
 		}
 		fmt.Fprintln(p.w, head)
 		for _, l := range strings.Split(strings.TrimRight(c.Out, "\n"), "\n") {
 			if l != "" {
-				fmt.Fprintln(p.w, p.c("2", "    "+termSafe(l)))
+				fmt.Fprintln(p.w, p.c("2", "    "+termsafe.Line(l)))
 			}
 		}
 	}
@@ -214,7 +185,7 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 			"checks": n, "ms": ms(dur), "netid": netID(ni), "log": logPath, "place": p.place,
 		})
 		for _, n := range p.placeNotes { // stdout stays JSON
-			fmt.Fprintln(os.Stderr, "netcheck: place:", termSafeLines(n))
+			fmt.Fprintln(os.Stderr, "netcheck: place:", termsafe.Lines(n))
 		}
 		return
 	}
@@ -237,7 +208,7 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 	for _, s := range v.notes {
 		fmt.Fprintln(p.w, "  "+p.c(col, "→ "+s))
 	}
-	tail := fmt.Sprintf("  %s · %d checks · net %s", dur.Round(time.Millisecond), n, termSafe(netID(ni)))
+	tail := fmt.Sprintf("  %s · %d checks · net %s", dur.Round(time.Millisecond), n, termsafe.Line(netID(ni)))
 	if p.place != "" {
 		tail += " · place " + p.place
 	}
@@ -246,6 +217,6 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 	}
 	fmt.Fprintln(p.w, p.c("2", tail))
 	for _, n := range p.placeNotes {
-		fmt.Fprintln(p.w, "  place: "+termSafeLines(n))
+		fmt.Fprintln(p.w, "  place: "+termsafe.Lines(n))
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/mcint/netcheck/internal/oui"
 	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 const (
@@ -141,20 +142,20 @@ func lanHistory(s store.Store, key string, lan netip.Prefix, ds lanDevs) error {
 		return err
 	}
 	for _, r := range rows {
-		first, err1 := time.Parse(time.RFC3339Nano, store.Str(r["first"]))
-		last, err2 := time.Parse(time.RFC3339Nano, store.Str(r["last"]))
+		first, err1 := time.Parse(time.RFC3339Nano, r.Str("first"))
+		last, err2 := time.Parse(time.RFC3339Nano, r.Str("last"))
 		if err1 != nil || err2 != nil {
 			continue
 		}
 		var table []neigh
-		cmd := store.Str(r["cmd"])
+		cmd := r.Str("cmd")
 		switch cmd {
 		case "arp -an":
-			table = parseArpDarwin(store.Str(r["out"]))
+			table = parseArpDarwin(r.RawUnsafeToPrint("out"))
 		case "ndp -an":
-			table = parseNdpDarwin(store.Str(r["out"]))
+			table = parseNdpDarwin(r.RawUnsafeToPrint("out"))
 		case "ip neigh":
-			table = parseIPNeigh(store.Str(r["out"]))
+			table = parseIPNeigh(r.RawUnsafeToPrint("out"))
 		}
 		if cmd == "ndp -an" { // no IPv4 here to tell the interface by: only add to known devices
 			for _, n := range table {
@@ -167,7 +168,7 @@ func lanHistory(s store.Store, key string, lan netip.Prefix, ds lanDevs) error {
 		keep, _ := onLAN(table, lan, "")
 		counted := map[string]bool{}
 		for _, n := range keep {
-			runs := store.Int(r["n"])
+			runs := r.Int("n")
 			if counted[n.MAC] {
 				runs = 0
 			}
@@ -466,7 +467,7 @@ func lanCmd(w io.Writer, args []string) int {
 		notes = append(notes, fmt.Sprintf("%d didn't answer when last asked for", silent))
 	}
 	for _, n := range notes {
-		fmt.Fprintln(w, "  "+termSafe(n))
+		fmt.Fprintln(w, "  "+termsafe.Line(n))
 	}
 	return code
 }
@@ -478,7 +479,7 @@ func writeLAN(w io.Writer, fp netFP, key, place string, devs []*lanDev, now time
 			live++
 		}
 	}
-	fmt.Fprintf(w, "lan %s · %s · %s · %d shown, %d in the table now\n", orDash(fp.LAN), orDash(place), termSafe(key), len(devs), live)
+	fmt.Fprintf(w, "lan %s · %s · %s · %d shown, %d in the table now\n", orDash(fp.LAN), orDash(place), termsafe.Line(key), len(devs), live)
 	if len(devs) == 0 {
 		return
 	}
@@ -496,8 +497,8 @@ func writeLAN(w io.Writer, fp netFP, key, place string, devs []*lanDev, now time
 		if d.Now {
 			last = "now"
 		}
-		fmt.Fprintf(w, "%-16s %-17s  %-20s %-24s %-12s %-10s %-10s %4d\n", d.IPs[0], d.MAC, trunc(orDash(termSafe(vendor)), 20),
-			trunc(orDash(termSafe(name)), 24), strings.Join(d.Sources, ","), ageString(now.Sub(d.First)), last, d.Runs)
+		fmt.Fprintf(w, "%-16s %-17s  %-20s %-24s %-12s %-10s %-10s %4d\n", d.IPs[0], d.MAC, trunc(orDash(termsafe.Line(vendor)), 20),
+			trunc(orDash(termsafe.Line(name)), 24), strings.Join(d.Sources, ","), ageString(now.Sub(d.First)), last, d.Runs)
 	}
 }
 

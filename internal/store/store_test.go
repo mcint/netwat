@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func TestStoreHostileStrings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", h, err)
 		}
-		if len(got) != 1 || Str(got[0]["s"]) != h {
+		if len(got) != 1 || got[0].RawUnsafeToPrint("s") != h {
 			t.Errorf("round-trip %q: got %#v", h, got)
 		}
 		// and as a bound WHERE value, a hostile string matches only itself
@@ -71,12 +72,12 @@ func TestStoreHostileStrings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", h, err)
 		}
-		if Int(got[0]["n"]) != 1 {
-			t.Errorf("WHERE s = %q matched %v rows", h, got[0]["n"])
+		if got[0].Int("n") != 1 {
+			t.Errorf("WHERE s = %q matched %v rows", h, got[0].Str("n"))
 		}
 	}
 	got, err := s.Query("SELECT count(*) AS n FROM t")
-	if err != nil || Int(got[0]["n"]) != int64(len(hostile)) {
+	if err != nil || got[0].Int("n") != int64(len(hostile)) {
 		t.Fatalf("table damaged: %v %v", got, err)
 	}
 }
@@ -94,32 +95,32 @@ func TestStoreTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := map[string]map[string]any{}
+	m := map[string]Row{}
 	for _, r := range rows {
-		m[Str(r["k"])] = r
+		m[r.Str("k")] = r
 	}
 	check := func(k, ty string, want any) {
 		t.Helper()
 		r := m[k]
-		if Str(r["ty"]) != ty {
-			t.Errorf("%s: typeof %v, want %s", k, r["ty"], ty)
+		if r.Str("ty") != ty {
+			t.Errorf("%s: typeof %v, want %s", k, r.Str("ty"), ty)
 		}
 		switch w := want.(type) {
 		case int64:
-			if Int(r["v"]) != w {
-				t.Errorf("%s: %v, want %d", k, r["v"], w)
+			if r.Int("v") != w {
+				t.Errorf("%s: %v, want %d", k, r.Str("v"), w)
 			}
 		case float64:
-			if Float(r["v"]) != w {
-				t.Errorf("%s: %v, want %v", k, r["v"], w)
+			if r.Float("v") != w {
+				t.Errorf("%s: %v, want %v", k, r.Str("v"), w)
 			}
 		case string:
-			if Str(r["v"]) != w {
-				t.Errorf("%s: %v, want %q", k, r["v"], w)
+			if r.RawUnsafeToPrint("v") != w {
+				t.Errorf("%s: %v, want %q", k, r.Str("v"), w)
 			}
 		case nil:
-			if r["v"] != nil {
-				t.Errorf("%s: %#v, want nil", k, r["v"])
+			if !r.Null("v") {
+				t.Errorf("%s: %#v, want nil", k, r.Str("v"))
 			}
 		}
 	}
@@ -148,7 +149,7 @@ func TestStoreBindErrors(t *testing.T) {
 		}
 	}
 	rows, _ := s.Query("SELECT count(*) AS n FROM t")
-	if Int(rows[0]["n"]) != 0 {
+	if rows[0].Int("n") != 0 {
 		t.Errorf("failed Exec wrote rows: %v", rows)
 	}
 }
@@ -168,7 +169,7 @@ func TestStoreBatchAtomic(t *testing.T) {
 		t.Fatal("want constraint error")
 	}
 	rows, err := s.Query("SELECT count(*) AS n FROM t")
-	if err != nil || Int(rows[0]["n"]) != 0 {
+	if err != nil || rows[0].Int("n") != 0 {
 		t.Fatalf("partial batch committed: %v %v", rows, err)
 	}
 }
@@ -192,7 +193,7 @@ func TestStoreQuestionMarkInLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if Str(rows[0]["a?"]) != "?" || Str(rows[0]["b"]) != "it's?" {
+	if rows[0].Str("a?") != "?" || rows[0].Str("b") != "it's?" {
 		t.Fatalf("got %v", rows)
 	}
 }
@@ -268,5 +269,29 @@ func TestStoreErasesForReal(t *testing.T) {
 	s.Close()
 	if b, err := os.ReadFile(p); err != nil || strings.Contains(string(b), "SECRETSPOT") {
 		t.Errorf("erased value still in the file (err %v)", err)
+	}
+}
+
+// Text is stored as it came and read back safe: only the raw accessor, which
+// says so, returns the control characters.
+func TestRowReadsAreSafe(t *testing.T) {
+	s := tempStore(t)
+	evil := "a\x1b]0;pwned\x07\u009b2J\nb"
+	rows, err := s.Query("SELECT ? AS v", evil)
+	if err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	r := rows[0]
+	if r.RawUnsafeToPrint("v") != evil {
+		t.Errorf("stored text changed: %q", r.RawUnsafeToPrint("v"))
+	}
+	for name, got := range map[string]string{"Str": r.Str("v"), "Lines": strings.ReplaceAll(r.Lines("v"), "\n", ""),
+		"%v": fmt.Sprintf("%v", r), "%+v": fmt.Sprintf("%+v", rows), "%#v": fmt.Sprintf("%#v", r), "%s": fmt.Sprintf("%s", r)} {
+		if strings.ContainsAny(got, "\x1b\x07\u009b\n") || !strings.Contains(got, "pwned") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if r.Lines("v") == r.Str("v") || !strings.Contains(r.Lines("v"), "\nb") {
+		t.Errorf("Lines must keep line breaks: %q", r.Lines("v"))
 	}
 }

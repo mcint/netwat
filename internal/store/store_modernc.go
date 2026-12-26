@@ -48,7 +48,7 @@ func (s *sqlStore) Exec(stmts ...Stmt) error {
 	return tx.Commit()
 }
 
-func (s *sqlStore) Query(q string, args ...any) ([]map[string]any, error) {
+func (s *sqlStore) Query(q string, args ...any) ([]Row, error) {
 	if _, err := bindLiterals(q, args); err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (s *sqlStore) Query(q string, args ...any) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []map[string]any{}
+	out := []Row{}
 	for rs.Next() {
 		vals := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -75,7 +75,7 @@ func (s *sqlStore) Query(q string, args ...any) ([]map[string]any, error) {
 		for i, c := range cols {
 			r[c] = vals[i]
 		}
-		out = append(out, r)
+		out = append(out, Row{r})
 	}
 	return out, rs.Err()
 }

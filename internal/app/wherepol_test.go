@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mcint/netcheck/internal/store"
 )
 
 func TestExpensiveIf(t *testing.T) {
@@ -196,7 +194,7 @@ func TestForgetDropsLocations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			n += store.Int(rows[0]["n"])
+			n += rows[0].Int("n")
 		}
 		return n
 	}

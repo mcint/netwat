@@ -253,6 +253,7 @@ Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right sco
   - **`-tags modernc`:** `modernc.org/sqlite` (pure Go, no cgo), pinned to v1.36.0 to keep the `go 1.22` floor. About 1.6ms per save, and +4–6MB on the binary.
   - **Shared:** both sit behind one three-method `store` interface and one test suite, and a db written by one backend reads with the other.
   - **Raw output** is stored as TEXT. NUL and invalid UTF-8 become U+FFFD.
+  - **Raw in the file, safe on the way out:** names and output are kept as the network sent them, control characters included. Everything netcheck prints from history is escaped first. Reading the database yourself, with `sqlite3` for example, shows the raw text.
 - **Location:** `$NETCHECK_DB` overrides the path. Plugins get both `NETCHECK_DB` and `NETCHECK_LOG_FILE`.
 
 ## Commands
@@ -522,7 +523,7 @@ Nameserver swapping belongs here, not in netcheck. The resolver is a local DNS s
 - optional query logging with levels of anonymization
 - log rotation, later
 
-The data model sketch is in handoff §5.7.
+The model: rules (forward, block, allow by client) grouped into profiles, and profile sets chosen by network (`place`), with a query log.
 
 ## Examples
 

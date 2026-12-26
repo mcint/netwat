@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 const configUsage = `usage: netcheck config                  every setting, its value, and the layer that set it
@@ -39,7 +41,7 @@ func configCmd(w io.Writer, args []string, path string, getenv func(string) stri
 		return 3
 	}
 	fail := func(code int, err error) int {
-		fmt.Fprintln(w, "netcheck config:", termSafe(err.Error()))
+		fmt.Fprintln(w, "netcheck config:", termsafe.Line(err.Error()))
 		return code
 	}
 	var x setting
@@ -87,7 +89,7 @@ func configCmd(w io.Writer, args []string, path string, getenv func(string) stri
 	v, src := s.Str(x.Key)
 	switch sub {
 	case "get":
-		fmt.Fprintln(w, termSafe(v))
+		fmt.Fprintln(w, termsafe.Line(v))
 	case "set", "unset":
 		fmt.Fprintf(w, "%s = %s (%s)\n", x.Key, orDash(v), src)
 		if sub == "set" && src == "env" {
@@ -102,7 +104,7 @@ func configCmd(w io.Writer, args []string, path string, getenv func(string) stri
 		fmt.Fprintf(w, "# %s%s\n", path, state)
 		for _, x := range settingTable {
 			v, src := s.Str(x.Key)
-			fmt.Fprintf(w, "%-9s %-12s %-9s %s\n", x.Key, orDash(termSafe(v)), src, x.Help)
+			fmt.Fprintf(w, "%-9s %-12s %-9s %s\n", x.Key, orDash(termsafe.Line(v)), src, x.Help)
 		}
 		if len(s.Profiles) > 0 {
 			var ps []string
@@ -110,10 +112,10 @@ func configCmd(w io.Writer, args []string, path string, getenv func(string) stri
 				ps = append(ps, p)
 			}
 			sort.Strings(ps)
-			fmt.Fprintf(w, "%-9s %s\n", "profiles", termSafe(strings.Join(ps, " ")))
+			fmt.Fprintf(w, "%-9s %s\n", "profiles", termsafe.Line(strings.Join(ps, " ")))
 		}
 		if len(s.Unknown) > 0 {
-			fmt.Fprintf(w, "! unknown in the file, ignored: %s\n", termSafe(strings.Join(s.Unknown, " ")))
+			fmt.Fprintf(w, "! unknown in the file, ignored: %s\n", termsafe.Line(strings.Join(s.Unknown, " ")))
 		}
 	}
 	return 0

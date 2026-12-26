@@ -23,6 +23,7 @@ import (
 
 	"github.com/mcint/netcheck/internal/oui"
 	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 // ---------------------------------------------------------------- fingerprint
@@ -223,22 +224,22 @@ func learnOldRuns(s store.Store) error {
 	}
 	var st []store.Stmt
 	for _, r := range rows {
-		fp := netFP{MAC: macOf(store.Str(r["netid"])), Domain: store.Str(r["domain"])}
+		fp := netFP{MAC: macOf(r.RawUnsafeToPrint("netid")), Domain: r.RawUnsafeToPrint("domain")}
 		if !strongID(fp.id()) {
 			continue
 		}
-		if more := oldRunFP(s, store.Str(r["netid"])); more.id() == fp.id() {
+		if more := oldRunFP(s, r.RawUnsafeToPrint("netid")); more.id() == fp.id() {
 			more.Domain = fp.Domain
 			fp = more
 		}
-		last, err := time.Parse(time.RFC3339Nano, store.Str(r["last"]))
+		last, err := time.Parse(time.RFC3339Nano, r.Str("last"))
 		if err != nil {
 			continue
 		}
-		st = append(st, learnStmts(fp, last, int(store.Int(r["n"])))...)
+		st = append(st, learnStmts(fp, last, int(r.Int("n")))...)
 		st = append(st,
-			store.Stmt{SQL: "UPDATE nets SET first = min(first, ?) WHERE key = ?", Args: []any{store.Str(r["first"]), fp.id()}},
-			store.Stmt{SQL: "UPDATE runs SET net = ? WHERE netid = ? AND coalesce(dhcp_domain, '') = ?", Args: []any{fp.id(), store.Str(r["netid"]), fp.Domain}})
+			store.Stmt{SQL: "UPDATE nets SET first = min(first, ?) WHERE key = ?", Args: []any{r.Str("first"), fp.id()}},
+			store.Stmt{SQL: "UPDATE runs SET net = ? WHERE netid = ? AND coalesce(dhcp_domain, '') = ?", Args: []any{fp.id(), r.RawUnsafeToPrint("netid"), fp.Domain}})
 	}
 	if len(st) == 0 {
 		return nil
@@ -253,7 +254,7 @@ func oldRunFP(s store.Store, netid string) netFP {
 	rows, _ := s.Query(`SELECT r.cmd AS cmd, b.out AS out FROM run_raw r JOIN raw b ON b.sha = r.sha WHERE r.run_id =
 		(SELECT max(x.run_id) FROM run_raw x JOIN runs ON runs.id = x.run_id WHERE runs.netid = ? AND x.cmd = 'arp -an')`, netid)
 	for _, r := range rows {
-		raw[store.Str(r["cmd"])] = store.Str(r["out"])
+		raw[r.Str("cmd")] = r.RawUnsafeToPrint("out")
 	}
 	if raw["arp -an"] == "" {
 		return netFP{}
@@ -270,7 +271,7 @@ func oldRunFP(s store.Store, netid string) netFP {
 	rows, _ = s.Query(`SELECT name, detail FROM rows WHERE section = 'net' AND kind = 'iface' AND run_id =
 		(SELECT max(x.run_id) FROM rows x JOIN runs ON runs.id = x.run_id WHERE runs.netid = ? AND x.section = 'net' AND x.kind = 'iface')`, netid)
 	for _, r := range rows {
-		ni.Ifaces = append(ni.Ifaces, Iface{Name: store.Str(r["name"]), Addrs: strings.Fields(store.Str(r["detail"]))})
+		ni.Ifaces = append(ni.Ifaces, Iface{Name: r.Str("name"), Addrs: strings.Fields(r.Str("detail"))})
 	}
 	return fingerprint(ni, parseArpDarwin(raw["arp -an"]))
 }
@@ -302,23 +303,23 @@ func loadNets(s store.Store) ([]knownNet, error) {
 	}
 	by := map[string][]string{}
 	for _, d := range devs {
-		by[store.Str(d["key"])] = append(by[store.Str(d["key"])], store.Str(d["mac"]))
+		by[d.RawUnsafeToPrint("key")] = append(by[d.RawUnsafeToPrint("key")], d.Str("mac"))
 	}
 	out := make([]knownNet, 0, len(rows))
 	for _, r := range rows {
-		k := knownNet{Key: store.Str(r["key"]), Place: store.Str(r["place"]), Runs: store.Int(r["runs"])}
-		k.netFP = netFP{MAC: store.Str(r["mac"]), GW: store.Str(r["gw"]), LAN: store.Str(r["lan"]),
-			DHCP: store.Str(r["dhcp"]), Domain: store.Str(r["domain"]), Devs: by[k.Key]}
-		if r["lat"] != nil {
-			k.Fix = &locFix{Lat: store.Float(r["lat"]), Lon: store.Float(r["lon"]), Acc: store.Float(r["acc"]), SSID: store.Str(r["ssid"])}
+		k := knownNet{Key: r.RawUnsafeToPrint("key"), Place: r.Str("place"), Runs: r.Int("runs")}
+		k.netFP = netFP{MAC: r.Str("mac"), GW: r.Str("gw"), LAN: r.Str("lan"),
+			DHCP: r.Str("dhcp"), Domain: r.RawUnsafeToPrint("domain"), Devs: by[k.Key]}
+		if !r.Null("lat") {
+			k.Fix = &locFix{Lat: r.Float("lat"), Lon: r.Float("lon"), Acc: r.Float("acc"), SSID: r.Str("ssid")}
 		}
-		k.Tags, k.Fixes, k.Metered = tags[k.Key], fixes[k.Key], store.Int(r["metered"]) == 1
-		if r["moves"] != nil {
-			m := store.Int(r["moves"]) == 1
+		k.Tags, k.Fixes, k.Metered = tags[k.Key], fixes[k.Key], r.Int("metered") == 1
+		if !r.Null("moves") {
+			m := r.Int("moves") == 1
 			k.Moves = &m
 		}
-		k.First, _ = time.Parse(time.RFC3339Nano, store.Str(r["first"]))
-		k.Last, _ = time.Parse(time.RFC3339Nano, store.Str(r["last"]))
+		k.First, _ = time.Parse(time.RFC3339Nano, r.Str("first"))
+		k.Last, _ = time.Parse(time.RFC3339Nano, r.Str("last"))
 		out = append(out, k)
 	}
 	return out, nil
@@ -366,8 +367,8 @@ func loadTags(s store.Store) (map[string][]tagNote, error) {
 	}
 	out := map[string][]tagNote{}
 	for _, r := range rows {
-		at, _ := time.Parse(time.RFC3339Nano, store.Str(r["ts"]))
-		out[store.Str(r["net"])] = append(out[store.Str(r["net"])], tagNote{store.Str(r["tag"]), at})
+		at, _ := time.Parse(time.RFC3339Nano, r.Str("ts"))
+		out[r.RawUnsafeToPrint("net")] = append(out[r.RawUnsafeToPrint("net")], tagNote{r.Str("tag"), at})
 	}
 	return out, nil
 }
@@ -620,7 +621,7 @@ func runNet(s store.Store, ref string) (netFP, error) {
 		return netFP{}, err
 	}
 	for _, k := range nets {
-		if k.Key == store.Str(rows[0]["net"]) {
+		if k.Key == rows[0].RawUnsafeToPrint("net") {
 			return k.netFP, nil
 		}
 	}
@@ -632,7 +633,7 @@ func placeNames(s store.Store) map[string]string {
 	out := map[string]string{}
 	rows, _ := s.Query("SELECT key, place FROM nets WHERE place <> ''")
 	for _, r := range rows {
-		out[store.Str(r["key"])] = store.Str(r["place"])
+		out[r.RawUnsafeToPrint("key")] = r.Str("place")
 	}
 	return out
 }
@@ -804,7 +805,7 @@ func placeCmd(w io.Writer, args []string) int {
 		}
 	}
 	fail := func(err error) int {
-		fmt.Fprintln(w, "netcheck place:", termSafeLines(err.Error()))
+		fmt.Fprintln(w, "netcheck place:", termsafe.Lines(err.Error()))
 		if errors.Is(err, errUsage) {
 			return 3
 		}
@@ -855,7 +856,7 @@ func placeCmd(w io.Writer, args []string) int {
 			}
 			fp, _ = runNet(s, *run) // a run without an identifiable network can still be tagged
 			if rows, err := s.Query("SELECT ts FROM runs WHERE id = ?", id); err == nil && len(rows) == 1 {
-				at, _ = time.Parse(time.RFC3339Nano, store.Str(rows[0]["ts"]))
+				at, _ = time.Parse(time.RFC3339Nano, rows[0].Str("ts"))
 			}
 		} else if fp = placeScan(); fp.id() == "none" {
 			fmt.Fprintln(w, "netcheck place: no network to tag")
@@ -864,9 +865,9 @@ func placeCmd(w io.Writer, args []string) int {
 		if err := addTags(s, fp, id, at, tags); err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(w, "tagged +%s  %s\n", strings.Join(tags, " +"), termSafe(fp.id()))
+		fmt.Fprintf(w, "tagged +%s  %s\n", strings.Join(tags, " +"), termsafe.Line(fp.id()))
 		if *where {
-			fmt.Fprintln(w, "where:", termSafe(locate(s, fp, tags)))
+			fmt.Fprintln(w, "where:", termsafe.Line(locate(s, fp, tags)))
 		}
 		return 0
 	case "save":
@@ -884,7 +885,7 @@ func placeCmd(w io.Writer, args []string) int {
 			return fail(err)
 		}
 		for _, n := range notes {
-			fmt.Fprintln(w, termSafe(n))
+			fmt.Fprintln(w, termsafe.Line(n))
 		}
 		if *moves || *stays {
 			n := 0
@@ -896,7 +897,7 @@ func placeCmd(w io.Writer, args []string) int {
 			}
 		}
 		if *where {
-			fmt.Fprintln(w, "where:", termSafe(locate(s, fp, nil)))
+			fmt.Fprintln(w, "where:", termsafe.Line(locate(s, fp, nil)))
 		}
 		return 0
 	}
@@ -918,7 +919,7 @@ func placeCmd(w io.Writer, args []string) int {
 		if s == nil {
 			fmt.Fprintln(out, "  where    no location: the history can't be opened")
 		} else {
-			fmt.Fprintln(out, "  where    "+termSafe(locate(s, fp, nil)))
+			fmt.Fprintln(out, "  where    "+termsafe.Line(locate(s, fp, nil)))
 		}
 	}
 	switch {
@@ -928,15 +929,6 @@ func placeCmd(w io.Writer, args []string) int {
 		return 2
 	}
 	return 1
-}
-
-// termSafeLines keeps our own line breaks and escapes everything else.
-func termSafeLines(s string) string {
-	ls := strings.Split(s, "\n")
-	for i := range ls {
-		ls[i] = termSafe(ls[i])
-	}
-	return strings.Join(ls, "\n")
 }
 
 // wipeFix drops an attempt's location but keeps its time, so forgetting a spot
@@ -959,23 +951,23 @@ func forgetTag(s store.Store, tag string) (kept []string, err error) {
 	}
 	st := []store.Stmt{{SQL: "DELETE FROM tags WHERE tag = ? COLLATE NOCASE", Args: []any{tag}}}
 	for _, r := range fixes {
-		all := strings.Split(store.Str(r["tag"]), ",")
+		all := strings.Split(r.Str("tag"), ",")
 		left := slices.DeleteFunc(slices.Clone(all), func(t string) bool { return strings.EqualFold(t, tag) })
 		switch {
 		case len(left) == len(all):
 		case len(left) == 0:
-			if p := store.Str(r["place"]); p != "" && !slices.Contains(kept, p) {
+			if p := r.Str("place"); p != "" && !slices.Contains(kept, p) {
 				kept = append(kept, p)
 			}
 			st = append(st, // the copy first: it is found by comparing with the fix
 				store.Stmt{SQL: "UPDATE nets SET lat = NULL, lon = NULL, acc = NULL, ssid = '' WHERE place = '' AND EXISTS " +
-					"(SELECT 1 FROM fixes WHERE fixes.rowid = ? AND " + isCopy + ")", Args: []any{store.Int(r["id"])}},
-				store.Stmt{SQL: wipeFix + ", tag = '' WHERE rowid = ?", Args: []any{store.Int(r["id"])}})
+					"(SELECT 1 FROM fixes WHERE fixes.rowid = ? AND " + isCopy + ")", Args: []any{r.Int("id")}},
+				store.Stmt{SQL: wipeFix + ", tag = '' WHERE rowid = ?", Args: []any{r.Int("id")}})
 		default:
-			st = append(st, store.Stmt{SQL: "UPDATE fixes SET tag = ? WHERE rowid = ?", Args: []any{strings.Join(left, ","), store.Int(r["id"])}})
+			st = append(st, store.Stmt{SQL: "UPDATE fixes SET tag = ? WHERE rowid = ?", Args: []any{strings.Join(left, ","), r.Int("id")}})
 		}
 	}
-	if store.Int(tags[0]["n"]) == 0 && len(st) == 1 {
+	if tags[0].Int("n") == 0 && len(st) == 1 {
 		return nil, fmt.Errorf("no tag +%s", tag)
 	}
 	return kept, s.Exec(st...)
@@ -1029,10 +1021,10 @@ func writePlace(w io.Writer, fp netFP, m placeMatch, verbose, asJSON bool) {
 	if l := m.label(); l != "" {
 		fmt.Fprint(w, l, " ")
 	}
-	fmt.Fprintln(w, termSafe(strings.ReplaceAll(fp.id(), " ", "_"))) // always one field
+	fmt.Fprintln(w, termsafe.Line(strings.ReplaceAll(fp.id(), " ", "_"))) // always one field
 	row := func(k, v string) {
 		if v != "" {
-			fmt.Fprintf(w, "  %-8s %s\n", k, termSafe(v))
+			fmt.Fprintf(w, "  %-8s %s\n", k, termsafe.Line(v))
 		}
 	}
 	if !verbose || fp.id() == "none" {
@@ -1098,8 +1090,8 @@ func writePlaces(w io.Writer, nets []knownNet, asJSON bool) {
 	}
 	fmt.Fprintf(w, "%-14s %-22s %-18s %-16s %4s %4s  %s\n", "place", "id", "lan", "domain", "devs", "runs", "last")
 	for _, k := range nets {
-		l := fmt.Sprintf("%-14s %-22s %-18s %-16s %4d %4d  %s", trunc(orDash(k.Place), 14), termSafe(k.Key), orDash(k.LAN),
-			trunc(orDash(termSafe(k.Domain)), 16), len(k.Devs), k.Runs, k.Last.Local().Format("2006-01-02 15:04"))
+		l := fmt.Sprintf("%-14s %-22s %-18s %-16s %4d %4d  %s", trunc(orDash(k.Place), 14), termsafe.Line(k.Key), orDash(k.LAN),
+			trunc(orDash(termsafe.Line(k.Domain)), 16), len(k.Devs), k.Runs, k.Last.Local().Format("2006-01-02 15:04"))
 		if t := tagCounts(k.Tags); t != "" {
 			l += "  " + t
 		}

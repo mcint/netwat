@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 const (
@@ -208,12 +209,12 @@ func (rep *lanDNSReport) write(w io.Writer, order []string) {
 		return
 	}
 	for _, c := range rep.Checks {
-		fmt.Fprintf(w, "  %-22s %s  %.0fms\n", termSafe(c.What), termSafe(c.Answer), c.MS)
+		fmt.Fprintf(w, "  %-22s %s  %.0fms\n", termsafe.Line(c.What), termsafe.Line(c.Answer), c.MS)
 	}
 	fmt.Fprintf(w, "  %s\n", rep.Note)
 	for _, ip := range order {
 		if n := rep.Names[ip]; n != "" {
-			fmt.Fprintf(w, "    %-16s %s\n", ip, termSafe(n))
+			fmt.Fprintf(w, "    %-16s %s\n", ip, termsafe.Line(n))
 		}
 	}
 }

@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mcint/netcheck/internal/termsafe"
 )
 
 type Status string
@@ -403,11 +405,11 @@ func runCheck(cmd string, args []string) int {
 		set.SetFlag("family", "v6")
 	}
 	if err := set.check(); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck:", termSafe(err.Error()))
+		fmt.Fprintln(os.Stderr, "netcheck:", termsafe.Line(err.Error()))
 		return 3
 	}
 	if len(set.Unknown) > 0 {
-		fmt.Fprintf(os.Stderr, "netcheck: %s: unknown settings ignored: %s (see: netcheck config)\n", set.Path, termSafe(strings.Join(set.Unknown, " ")))
+		fmt.Fprintf(os.Stderr, "netcheck: %s: unknown settings ignored: %s (see: netcheck config)\n", set.Path, termsafe.Line(strings.Join(set.Unknown, " ")))
 	}
 	fam, _ := set.Str("family")
 	o.No4, o.No6 = fam == "v6", fam == "v4"

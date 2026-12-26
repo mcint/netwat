@@ -108,7 +108,7 @@ func (s *cliStore) Exec(stmts ...Stmt) error {
 	return err
 }
 
-func (s *cliStore) Query(sql string, args ...any) ([]map[string]any, error) {
+func (s *cliStore) Query(sql string, args ...any) ([]Row, error) {
 	q, err := bindLiterals(sql, args)
 	if err != nil {
 		return nil, err
@@ -117,7 +117,7 @@ func (s *cliStore) Query(sql string, args ...any) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := []map[string]any{}
+	rows := []Row{}
 	dec := json.NewDecoder(bytes.NewReader(out)) // nothing at all for no rows
 	dec.UseNumber()
 	for {
@@ -137,8 +137,8 @@ func (s *cliStore) Query(sql string, args ...any) ([]map[string]any, error) {
 					}
 				}
 			}
+			rows = append(rows, Row{r})
 		}
-		rows = append(rows, part...)
 	}
 	return rows, nil
 }

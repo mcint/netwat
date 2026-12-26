@@ -58,7 +58,7 @@ func resolveRun(s store.Store, ref string) (int64, error) {
 	if err != nil || n == 0 {
 		return 0, fmt.Errorf("%w: %q is not a run id or a negative offset (-1 = last run)", errUsage, ref)
 	}
-	var rows []map[string]any
+	var rows []store.Row
 	if n > 0 {
 		rows, err = s.Query("SELECT id FROM runs WHERE id = ?", n)
 	} else {
@@ -70,7 +70,7 @@ func resolveRun(s store.Store, ref string) (int64, error) {
 	if len(rows) == 0 {
 		return 0, fmt.Errorf("no run %s", ref)
 	}
-	return store.Int(rows[0]["id"]), nil
+	return rows[0].Int("id"), nil
 }
 
 type diffRow struct {
@@ -88,8 +88,8 @@ func writeDiff(w io.Writer, s store.Store, a, b int64) error {
 		if err != nil {
 			return err
 		}
-		ts, _ := time.Parse(time.RFC3339Nano, store.Str(rows[0]["ts"]))
-		head[i] = fmt.Sprintf("run %d (%s, net %s)", id, ts.Format("2006-01-02 15:04:05"), termSafe(store.Str(rows[0]["netid"])))
+		ts, _ := time.Parse(time.RFC3339Nano, rows[0].Str("ts"))
+		head[i] = fmt.Sprintf("run %d (%s, net %s)", id, ts.Format("2006-01-02 15:04:05"), rows[0].Str("netid"))
 	}
 	fmt.Fprintf(w, "%s → %s\n", head[0], head[1])
 
@@ -130,7 +130,7 @@ func loadDiffRows(s store.Store, id int64) (map[string][]diffRow, error) {
 	out := map[string][]diffRow{}
 	seen := map[string]int{}
 	for _, r := range rows {
-		f := func(k string) string { return store.Str(r[k]) }
+		f := func(k string) string { return r.Str(k) }
 		key := strings.Join([]string{f("section"), f("kind"), f("class"), f("fam"), f("name"), f("target")}, "\x1f")
 		seen[key]++
 		key += "#" + strconv.Itoa(seen[key])
@@ -196,7 +196,7 @@ func writeRowDiff(w io.Writer, a, b map[string][]diffRow) bool {
 			case !ok:
 				lines = append(lines, "  - "+rowText(ra))
 			case ra.status != rb.status || ra.detail != rb.detail:
-				l := "  ~ " + termSafe(ra.label) + ": " + ra.status
+				l := "  ~ " + ra.label + ": " + ra.status
 				if ra.status != rb.status {
 					l += " → " + rb.status
 				}
@@ -221,9 +221,9 @@ func writeRowDiff(w io.Writer, a, b map[string][]diffRow) bool {
 }
 
 func rowText(r diffRow) string {
-	t := termSafe(r.label) + ": " + r.status
+	t := r.label + ": " + r.status
 	if r.detail != "" {
-		t += " " + termSafe(r.detail)
+		t += " " + r.detail
 	}
 	return t
 }
@@ -237,13 +237,13 @@ func loadDiffRaw(s store.Store, id int64) (map[string]diffRaw, error) {
 	out := map[string]diffRaw{}
 	seen := map[string]int{}
 	for _, r := range rows {
-		cmd := store.Str(r["cmd"])
+		cmd := r.Str("cmd")
 		seen[cmd]++
 		key := cmd
 		if seen[cmd] > 1 {
 			key += " #" + strconv.Itoa(seen[cmd])
 		}
-		out[key] = diffRaw{key, cmd, store.Str(r["sha"]), store.Str(r["out"]), store.Str(r["err"])}
+		out[key] = diffRaw{key, cmd, r.Str("sha"), r.Lines("out"), r.Str("err")}
 	}
 	return out, nil
 }
@@ -279,6 +279,6 @@ func writeRawDiff(w io.Writer, a, b map[string]diffRaw, ida, idb int64) bool {
 		return false
 	}
 	fmt.Fprintln(w, "── raw")
-	fmt.Fprint(w, termSafeLines(sb.String()))
+	fmt.Fprint(w, sb.String())
 	return true
 }
