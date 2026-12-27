@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mcint/netcheck/internal/store"
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/store"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 // ---------------------------------------------------------------- hotspots
@@ -341,7 +341,7 @@ func takeFix(ctx context.Context, s store.Store, nets []knownNet, fp netFP, run 
 func whereFix(ctx context.Context) (*locFix, error) {
 	bin := findPlugin("where")
 	if bin == "" {
-		return nil, errors.New("no netcheck-where helper: build it with helper/where/build.sh")
+		return nil, errors.New("no netwat-where helper: build it with helper/where/build.sh")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -356,7 +356,7 @@ func whereFix(ctx context.Context) (*locFix, error) {
 	case jerr == nil && f.Err != "":
 		return nil, errors.New(f.Err)
 	case err != nil || jerr != nil || (f.Lat == 0 && f.Lon == 0):
-		return nil, errors.New("the netcheck-where helper gave no location")
+		return nil, errors.New("the netwat-where helper gave no location")
 	}
 	return &f, nil
 }

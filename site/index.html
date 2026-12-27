@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>netcheck</title>
+<title>netwat</title>
 <meta name="description" content="A command-line tool that runs every network check at once and names the layer that's broken.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--dim:light-dark(#5d5b66,#a5a3b5);--line:light-dark(#d9d8e0,#2c2e42);--field:#1d2bd8;--on:#fff;--bad:#ffd84d;--accent:light-dark(#1d2bd8,#9aa3ff);--soft:light-dark(#f3f3f8,#161828)}
@@ -51,7 +51,7 @@ hr{border:0;border-top:1px solid var(--line);margin:0 max(5vw,16px,calc((100vw -
 <body>
 <header class="band field">
   <h1>Find the layer of your network that’s broken</h1>
-  <p>netcheck is a command-line tool that runs every check at once, never waits past a hard cap, and tells you the likely culprit and what to try next.</p>
+  <p>netwat is a command-line tool that runs every check at once, never waits past a hard cap, and tells you the likely culprit and what to try next.</p>
   <ol class="path" id="path">
     <li data-k="app"><b>Your app</b><span>browser, ssh, curl</span></li>
     <li data-k="os"><b>System resolver</b><span>what the OS uses for names</span></li>
@@ -78,7 +78,7 @@ hr{border:0;border-top:1px solid var(--line);margin:0 max(5vw,16px,calc((100vw -
     <p>Add <code>--explain</code> and every row shows the ordinary command that digs deeper, such as <code>dig</code>, <code>ping</code> or <code>route</code>.</p>
   </div>
   <div>
-<pre>$ netcheck
+<pre>$ netwat
 ✓ REACH tcp4 quad9          18.3ms  9.9.9.9:443
 ✓ REACH icmp4 gateway        3.7ms  192.168.42.1
 ✓ REACH captive apple       26.4ms  none
@@ -93,11 +93,11 @@ hr{border:0;border-top:1px solid var(--line);margin:0 max(5vw,16px,calc((100vw -
 <section class="band two">
   <div>
     <h2>See what else is on the network</h2>
-    <p><code>netcheck lan</code> lists devices with their maker, who reported them, and when they were first and last seen. It sends nothing: it reads tables your computer already keeps, plus the copies saved by past runs.</p>
+    <p><code>netwat lan</code> lists devices with their maker, who reported them, and when they were first and last seen. It sends nothing: it reads tables your computer already keeps, plus the copies saved by past runs.</p>
     <p>Asking for names or sweeping for quiet devices is a separate flag, and sweeping is refused on a network you haven’t named.</p>
   </div>
   <div>
-<pre>$ netcheck lan
+<pre>$ netwat lan
 ip             vendor     name       sources   first  last
 192.168.42.1   SmartRG    (gateway)  arp,log   16d    now
 192.168.42.5   PhilipsL   -          arp,log   16d    now
@@ -109,11 +109,11 @@ ip             vendor     name       sources   first  last
 <section class="band">
   <h2>Questions it answers</h2>
   <table>
-    <tr><td>Is it only DNS, or only this name?</td><td><code>netcheck dns github.com</code></td></tr>
-    <tr><td>Is it only IPv6?</td><td><code>netcheck reach:v6</code></td></tr>
-    <tr><td>What changed since the last run?</td><td><code>netcheck history diff</code></td></tr>
-    <tr><td>Have I been on this network before?</td><td><code>netcheck place</code></td></tr>
-    <tr><td>What does the router’s DNS server know?</td><td><code>netcheck lan dns</code></td></tr>
+    <tr><td>Is it only DNS, or only this name?</td><td><code>netwat dns github.com</code></td></tr>
+    <tr><td>Is it only IPv6?</td><td><code>netwat reach:v6</code></td></tr>
+    <tr><td>What changed since the last run?</td><td><code>netwat history diff</code></td></tr>
+    <tr><td>Have I been on this network before?</td><td><code>netwat place</code></td></tr>
+    <tr><td>What does the router’s DNS server know?</td><td><code>netwat lan dns</code></td></tr>
   </table>
 </section>
 <hr>
@@ -126,22 +126,22 @@ ip             vendor     name       sources   first  last
     <li><b>Several packages</b><p>Where it is now, with room for more than one binary.</p></li>
     <li class="next"><b>Separate components</b><p>For parts that need their own permission. The macOS location helper is the first.</p></li>
   </ol>
-  <p style="margin-top:28px"><a href="https://github.com/mcint/netcheck/blob/main/docs/meta/growth.md">The longer story</a>, and <a href="https://github.com/mcint/netcheck/blob/main/docs/meta/jj.md">notes on using jj for version control</a>.</p>
+  <p style="margin-top:28px"><a href="https://github.com/mcint/netwat/blob/main/docs/meta/growth.md">The longer story</a>, and <a href="https://github.com/mcint/netwat/blob/main/docs/meta/jj.md">notes on using jj for version control</a>.</p>
 </section>
 </main>
 <footer class="band field" id="install">
   <h2>Install</h2>
-  <pre style="background:#1421a8;color:#fff">go install github.com/mcint/netcheck/cmd/netcheck@latest</pre>
+  <pre style="background:#1421a8;color:#fff">go install github.com/mcint/netwat/cmd/netwat@latest</pre>
   <p>macOS first; Linux and WSL2 are supported. Run history, including MAC addresses, stays on your machine.</p>
-  <p><a style="color:#fff" href="https://github.com/mcint/netcheck">Source on GitHub</a> · <a style="color:#fff" href="https://github.com/mcint/netcheck/blob/main/docs/specs/cli.md">Full command reference</a></p>
+  <p><a style="color:#fff" href="https://github.com/mcint/netwat">Source on GitHub</a> · <a style="color:#fff" href="https://github.com/mcint/netwat/blob/main/docs/specs/cli.md">Full command reference</a></p>
 </footer>
 <script>
 {
-  // verdict strings are netcheck's own (internal/app/main.go, func verdict)
+  // verdict strings are netwat's own (internal/app/main.go, func verdict)
   const says = {
     lan: "→ DHCP/LAN DNS server failing — bypass it (public or stub upstream)",
-    wifi: "→ Wi-Fi weak signal or not associated (netcheck wifi -v)",
-    pub: "→ public resolvers unreachable directly, but the system path works — outbound DNS to the internet filtered? (netcheck dns:public -v)",
+    wifi: "→ Wi-Fi weak signal or not associated (netwat wifi -v)",
+    pub: "→ public resolvers unreachable directly, but the system path works — outbound DNS to the internet filtered? (netwat dns:public -v)",
     ok: "→ all good",
   };
   const show = () => {

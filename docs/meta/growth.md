@@ -4,7 +4,7 @@ date: 2026-12-26
 kind: meta-spec
 status: stage 3 reached; stage 4 partly
 tldr: >
-  netcheck has gone from a zsh script to a flat Go CLI to a multi-package
+  netwat has gone from a zsh script to a flat Go CLI to a multi-package
   build. Each move was made when a specific pressure showed up, not on a
   schedule. This records the pressures, what each stage cost, and the tests
   for moving to separately deployed components.
@@ -18,7 +18,7 @@ tldr: >
 |---|---|---|
 | 1. script | one zsh file: run a command, print it, move on | sequential, so one dead server stalls everything; output can't be compared between runs |
 | 2. flat CLI | one Go `package main` at the repo root | 50 source and test files in one namespace, and no way to add a second binary |
-| 3. multi-package build | `cmd/netcheck` + `internal/*` | *(now)* |
+| 3. multi-package build | `cmd/netwat` + `internal/*` | *(now)* |
 | 4. components | several binaries, built and permitted separately, one front door | |
 
 Measured on this repo, Go files and lines including tests:
@@ -39,7 +39,7 @@ Measured on this repo, Go files and lines including tests:
 
 ## Stage 4: when something becomes its own component
 
-A part becomes a separate `netcheck-<name>` executable when at least one of these is true:
+A part becomes a separate `netwat-<name>` executable when at least one of these is true:
 
 1. **It needs a different permission.** The location helper is separate because macOS grants Location to a signed app. Keeping it apart means the terminal never needs that permission.
 2. **It needs a heavy dependency or another language.** The core stays stdlib-only.
@@ -56,6 +56,6 @@ Otherwise it's a subcommand. By that test:
 | speed test, mtr | not built | components (2, or slow by nature) |
 | resolver daemon | parked | separate binary, perhaps a separate repo (3) |
 
-**The contract between components** is git's: the front door finds `netcheck-<name>` and passes `NETCHECK_VERSION`, `NETCHECK_DB` and `NETCHECK_LOG_FILE`; results come back as JSON lines. Go components in this repo go in `cmd/netcheck-<name>` and share `internal/`.
+**The contract between components** is git's: the front door finds `netwat-<name>` and passes `NETWAT_VERSION`, `NETWAT_DB` and `NETWAT_LOG_FILE`; results come back as JSON lines. Go components in this repo go in `cmd/netwat-<name>` and share `internal/`.
 
 **Still open:** how components are installed together, how a version mismatch is reported, and which hashes the front door should trust.

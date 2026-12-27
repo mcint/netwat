@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mcint/netcheck/internal/dnswire"
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/dnswire"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 func (r *Runner) arp(ctx context.Context, ni *NetInfo) {
@@ -95,8 +95,8 @@ func (r *Runner) arpRows(ctx context.Context, ni *NetInfo) []Result {
 	for _, g := range gws {
 		g.vendor, g.ouiDB = vendors[g.mac], db
 		x := gatewayRow(g)
-		if !deepSources(r.o) && g.fam == "4" && !strings.HasPrefix(x.Cmd, "netcheck oui") {
-			x.Cmd = "netcheck arp -v" // the name lookups
+		if !deepSources(r.o) && g.fam == "4" && !strings.HasPrefix(x.Cmd, "netwat oui") {
+			x.Cmd = "netwat arp -v" // the name lookups
 		}
 		out = append(out, x)
 	}

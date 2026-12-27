@@ -16,12 +16,12 @@ func TestEffectiveHints(t *testing.T) {
 		want  bool
 	}{
 		{nil, nil, true}, // built-in: hints on
-		{map[string]string{"NETCHECK_QUIET": "1"}, nil, false},                              // 12-factor quiet
-		{nil, map[string]string{"quiet": "on"}, false},                                      // -q
-		{map[string]string{"NETCHECK_QUIET": "1"}, map[string]string{"hints": "on"}, true},  // --hints beats env quiet
-		{nil, map[string]string{"quiet": "on", "hints": "on"}, true},                        // -q --hints: explicit hints wins a tie
-		{map[string]string{"NETCHECK_HINTS": "1"}, map[string]string{"quiet": "on"}, false}, // flag quiet beats env hints
-		{map[string]string{"NETCHECK_QUIET": "1"}, map[string]string{"quiet": "off"}, true}, // --no-quiet
+		{map[string]string{"NETWAT_QUIET": "1"}, nil, false},                              // 12-factor quiet
+		{nil, map[string]string{"quiet": "on"}, false},                                    // -q
+		{map[string]string{"NETWAT_QUIET": "1"}, map[string]string{"hints": "on"}, true},  // --hints beats env quiet
+		{nil, map[string]string{"quiet": "on", "hints": "on"}, true},                      // -q --hints: explicit hints wins a tie
+		{map[string]string{"NETWAT_HINTS": "1"}, map[string]string{"quiet": "on"}, false}, // flag quiet beats env hints
+		{map[string]string{"NETWAT_QUIET": "1"}, map[string]string{"quiet": "off"}, true}, // --no-quiet
 	}
 	for i, c := range cases {
 		s, err := loadSettings(filepath.Join(t.TempDir(), "none.json"), func(k string) string { return c.env[k] })

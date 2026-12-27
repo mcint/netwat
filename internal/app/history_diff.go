@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/linediff"
-	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netwat/internal/linediff"
+	"github.com/mcint/netwat/internal/store"
 )
 
 // historyDiff: `history diff [A] [B]`. A and B are run ids, or negative
@@ -20,7 +20,7 @@ import (
 // jitter; raw outputs whose sha changed get a unified diff.
 func historyDiff(w io.Writer, args []string) int {
 	if len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "netcheck: usage: history diff [A] [B]   (run ids, or -1 for the last run)")
+		fmt.Fprintln(os.Stderr, "netwat: usage: history diff [A] [B]   (run ids, or -1 for the last run)")
 		return 3
 	}
 	refs := []string{"-2", "-1"}
@@ -30,14 +30,14 @@ func historyDiff(w io.Writer, args []string) int {
 	}
 	s, err := openExisting()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		fmt.Fprintln(os.Stderr, "netwat:", err)
 		return 1
 	}
 	defer s.Close()
 	var ids [2]int64
 	for i, ref := range refs {
 		if ids[i], err = resolveRun(s, ref); err != nil {
-			fmt.Fprintln(os.Stderr, "netcheck: history diff:", err)
+			fmt.Fprintln(os.Stderr, "netwat: history diff:", err)
 			if errors.Is(err, errUsage) {
 				return 3
 			}
@@ -45,7 +45,7 @@ func historyDiff(w io.Writer, args []string) int {
 		}
 	}
 	if err := writeDiff(w, s, ids[0], ids[1]); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck: history diff:", err)
+		fmt.Fprintln(os.Stderr, "netwat: history diff:", err)
 		return 1
 	}
 	return 0

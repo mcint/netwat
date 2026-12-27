@@ -1,4 +1,4 @@
-module github.com/mcint/netcheck
+module github.com/mcint/netwat
 
 go 1.22.12
 

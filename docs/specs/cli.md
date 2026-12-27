@@ -1,11 +1,11 @@
 ---
-title: netcheck — CLI contract (Cartesian)
+title: netwat — CLI contract (Cartesian)
 date: 2026-12-10
 kind: spec
 status: draft v2 (v0.6 slice; decisions from review 2026-12-10 folded in)
 tldr: >
   Command = Phase × Selection × Order × Output × Record. Defaults are stated
-  once; each command lists only its Contrast lines. Bare `netcheck` runs the
+  once; each command lists only its Contrast lines. Bare `netwat` runs the
   quick profile over all phases in order reach,dns,pub,net,wifi,arp. `check`
   runs the long profile. Phases can be selected singly, as a list, or as a
   range (`..pub`, `net..`), and implicit dependencies run silently. -v/-vv/-vvv
@@ -13,7 +13,7 @@ tldr: >
   at every config layer.
 ---
 
-# netcheck — CLI contract
+# netwat — CLI contract
 
 Method: a Cartesian-product spec (`~/dev-llm/ClaudeCollab/methods/seed.md` §1), in the single-doc variant. The defaults below apply to every command. A command section lists only its **Contrast:** lines against them. No Contrast line means the defaults apply. A deviation in code without a declared Contrast is a spec bug: fix one or the other in the same commit.
 
@@ -34,17 +34,17 @@ Method: a Cartesian-product spec (`~/dev-llm/ClaudeCollab/methods/seed.md` §1),
 | layer | form | example |
 |---|---|---|
 | built-in | — | `log` on, profile `quick`, `quiet` off |
-| config | `~/.config/netcheck/config.json` (`$XDG_CONFIG_HOME`) | `{"log": false, "profile": "all", "profiles": {…}}` |
-| env | `NETCHECK_<KEY>` | `NETCHECK_LOG=0`, `NETCHECK_PROFILE=all` |
+| config | `~/.config/netwat/config.json` (`$XDG_CONFIG_HOME`) | `{"log": false, "profile": "all", "profiles": {…}}` |
+| env | `NETWAT_<KEY>` | `NETWAT_LOG=0`, `NETWAT_PROFILE=all` |
 | flag | `--<key>` / `--no-<key>` | `--log`, `--no-log`, `--profile=quick` |
 
-`-vv` prints which layer set each effective value, and so does `netcheck config`.
+`-vv` prints which layer set each effective value, and so does `netwat config`.
 
 - **One table:** every key works in every layer. `--json`, `--place` and `+NAME` are the exceptions: they describe one call, not a preference.
 - **Keys:** `profile`, `timeout`, `family` (`-4`/`-6`), `name`, `server`, `tcp`, `escalate`, `where`, `log`, `order`, `verbose`, `hints`, `explain`, `quiet`, `color`, `focus`, `iface`.
-- **Mistakes are loud:** a value that can't be read is a usage error (exit 3) that names its layer. An unknown key in the file is reported on stderr and ignored, so an older netcheck can still read a newer file.
+- **Mistakes are loud:** a value that can't be read is a usage error (exit 3) that names its layer. An unknown key in the file is reported on stderr and ignored, so an older netwat can still read a newer file.
 - **No opinion:** leave the key out, set it to `null`, or leave the variable empty.
-- **Paths** have their own variables: `NETCHECK_DB`, `NETCHECK_OUI`, and `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`.
+- **Paths** have their own variables: `NETWAT_DB`, `NETWAT_OUI`, and `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`.
 
 ## Top-level defaults
 
@@ -76,7 +76,7 @@ Phases run in this order: `reach,dns,pub,net,wifi,arp`.
 | `net..` | `net` and everything after it (`net,wifi,arp`) |
 | `dns..net` | a closed range |
 
-The remaining positionals are names to resolve (`netcheck dns github.com`). `--phases=TOKEN` is the flag form.
+The remaining positionals are names to resolve (`netwat dns github.com`). `--phases=TOKEN` is the flag form.
 
 **Probe filters:** a selection part reads left to right, and each step narrows the scope of everything after it, as in a URN. Commas separate parts, and `+` ends a part.
 
@@ -128,7 +128,7 @@ facet     = word | "(" word *( "," word ) ")"      ; alternatives within ONE dim
   - **Answers:** a direct answer shows the first record in brief, with `+N` for the rest. NOERROR with no record of that type is OK (`no <TYPE> record`); NXDOMAIN and other rcodes Fail.
   - **Truncation:** a truncated UDP answer is retried over TCP. If that fails, the row reads `truncated, TCP <err>`.
   - **Hints and canaries:** hints become `dig @<server> <name> <TYPE>`, and canary rows stay a single address query.
-  - **Quoting:** `(` is shell syntax. Unquoted, bash gives a syntax error and zsh reports `no matches found`, so tokens with parentheses must be quoted or escaped: `netcheck 'dns(A,HTTPS):cf'`. Help and examples privilege the forms that need no quoting, and mark the ones that do.
+  - **Quoting:** `(` is shell syntax. Unquoted, bash gives a syntax error and zsh reports `no matches found`, so tokens with parentheses must be quoted or escaped: `netwat 'dns(A,HTTPS):cf'`. Help and examples privilege the forms that need no quoting, and mark the ones that do.
 - **Family symmetry:** neither family is special in the syntax. Every place that takes `v4` takes `v6`, and every `4` has a `6`: `-4`/`-6` (mutually exclusive), `tcp4`/`tcp6` and `icmp4`/`icmp6` rows, `v4`/`v6` chips, and the `default v4`/`default v6` route rows.
 - **Where filters apply:** they decide what is *spawned*, not just what is printed. Implicit dependencies are never filtered.
 - **Errors:** an unknown word is a usage error (exit 3), and the message lists the known words.
@@ -142,18 +142,18 @@ facet     = word | "(" word *( "," word ) ")"      ; alternatives within ONE dim
 
 Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right scoping in identifiers) and `docs/research/2026-12-10-cli-meta-structure.md` (the selection, refinement, alternation and layering algebra).
 
-**Command word after flags:** the command word may follow flags (`netcheck --no-log check dns`). Values of flags that take one (`-t 1s`, `--profile all`) are skipped, and `--` ends the search.
+**Command word after flags:** the command word may follow flags (`netwat --no-log check dns`). Values of flags that take one (`-t 1s`, `--profile all`) are skipped, and `--` ends the search.
 
-**Bare names:** `netcheck github.com` (a dotted name or an IP as the first word) runs the default check with that name, unless a `netcheck-github.com` plugin exists.
+**Bare names:** `netwat github.com` (a dotted name or an IP as the first word) runs the default check with that name, unless a `netwat-github.com` plugin exists.
 
-**Escalation:** a `+` suffix on a part (`dns+`, `arp:gw+`) runs the part first. If any of its rows fails, every phase *before* the part's first phase is then run, unfiltered, in a second pass. The verdict covers both passes. `escalate` is also a setting (`--escalate`, `NETCHECK_ESCALATE`, `"escalate": true`) that applies `+` to every part. It's off by default. The second pass prints under `── escalated: dns failed → reach`.
+**Escalation:** a `+` suffix on a part (`dns+`, `arp:gw+`) runs the part first. If any of its rows fails, every phase *before* the part's first phase is then run, unfiltered, in a second pass. The verdict covers both passes. `escalate` is also a setting (`--escalate`, `NETWAT_ESCALATE`, `"escalate": true`) that applies `+` to every part. It's off by default. The second pass prints under `── escalated: dns failed → reach`.
 - **Trigger:** only Fail rows trigger it, not Warn or Skip.
 - **What re-runs:** phases that ran only silently as dependencies (net) can run visibly in the second pass.
 - **JSON:** under `--json`, the header is an `{"type":"escalate","failed":[…],"phases":[…]}` record.
 - **History:** records the union of both passes' phases.
 - **arp:** gateway rows are informational, so `arp:gw+` doesn't escalate.
 
-**Profile:** `quick` by default (the env form is `NETCHECK_PROFILE`).
+**Profile:** `quick` by default (the env form is `NETWAT_PROFILE`).
 
 | profile | reach targets | public resolvers | `pub` methods |
 |---|---|---|---|
@@ -211,7 +211,7 @@ Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right sco
 - **`tty`** (a terminal):
   - Each row is one line: mark, phase, name, ms, detail.
   - **Width:** a row never wraps. On a narrow terminal the hint goes first, then the detail is clipped with `…` to fit.
-  - **Hints:** a grey right-aligned `# <command>` names the macOS command that inspects that row deeper, e.g. `# dig @9.9.9.9 example.com`, `# arp -an`, `# ipconfig getsummary en0`. A hint is dropped when it would wrap. `--no-hints` turns hints off. **Quiet:** `quiet` is a setting (`-q` / `--quiet` / `--no-quiet`, `NETCHECK_QUIET`, `"quiet": true`) that hides hints. It's meant as a personal default, and an explicit `--hints` at a higher layer still shows them. `--explain` prints each hint on its own line under its row instead.
+  - **Hints:** a grey right-aligned `# <command>` names the macOS command that inspects that row deeper, e.g. `# dig @9.9.9.9 example.com`, `# arp -an`, `# ipconfig getsummary en0`. A hint is dropped when it would wrap. `--no-hints` turns hints off. **Quiet:** `quiet` is a setting (`-q` / `--quiet` / `--no-quiet`, `NETWAT_QUIET`, `"quiet": true`) that hides hints. It's meant as a personal default, and an explicit `--hints` at a higher layer still shows them. `--explain` prints each hint on its own line under its row instead.
   - **`--focus=LIST`** highlights the listed phases (a bright header and bold rows). It changes nothing else: what runs, the order and the verdict stay the same.
   - **IP colouring** (concept): addresses are tinted by range, one hue family for private ranges, with brightness growing with range size. Separate hues mark CGNAT/tailnet, link-local, ULA (Unique Local Address), loopback and public.
 - **`plain`:** the tty layout with no colour, hints or highlight. It is chosen automatically when stdout isn't a TTY. `NO_COLOR` is honoured.
@@ -239,8 +239,8 @@ Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right sco
 
 ### Record
 
-- **History is on by default.** It's a setting, so it follows the configuration layers above (`"log"`, `NETCHECK_LOG`, `--log`/`--no-log`).
-- **Store:** a single SQLite file at `$XDG_STATE_HOME/netcheck/history.db` (default `~/.local/state/netcheck/`), out of the way.
+- **History is on by default.** It's a setting, so it follows the configuration layers above (`"log"`, `NETWAT_LOG`, `--log`/`--no-log`).
+- **Store:** a single SQLite file at `$XDG_STATE_HOME/netwat/history.db` (default `~/.local/state/netwat/`), out of the way.
   - **`runs`:** time, `netid` (gateway MAC, falling back to the gateway IP), profile, phases, duration, verdict.
   - **`rows`:** one row per result.
   - **`raw`:** the stdout of every external command (`route`, `arp -an`, `ndp -an`, `ipconfig getpacket`, `scutil --dns`/`--nwi`, `system_profiler SPAirPortDataType -json`, …), content-addressed by sha256 so unchanged output is stored once.
@@ -253,18 +253,18 @@ Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right sco
   - **`-tags modernc`:** `modernc.org/sqlite` (pure Go, no cgo), pinned to v1.36.0 to keep the `go 1.22` floor. About 1.6ms per save, and +4–6MB on the binary.
   - **Shared:** both sit behind one three-method `store` interface and one test suite, and a db written by one backend reads with the other.
   - **Raw output** is stored as TEXT. NUL and invalid UTF-8 become U+FFFD.
-  - **Raw in the file, safe on the way out:** names and output are kept as the network sent them, control characters included. Everything netcheck prints from history is escaped first. Reading the database yourself, with `sqlite3` for example, shows the raw text.
-- **Location:** `$NETCHECK_DB` overrides the path. Plugins get both `NETCHECK_DB` and `NETCHECK_LOG_FILE`.
+  - **Raw in the file, safe on the way out:** names and output are kept as the network sent them, control characters included. Everything netwat prints from history is escaped first. Reading the database yourself, with `sqlite3` for example, shows the raw text.
+- **Location:** `$NETWAT_DB` overrides the path. Plugins get both `NETWAT_DB` and `NETWAT_LOG_FILE`.
 
 ## Commands
 
-### bare `netcheck`
+### bare `netwat`
 
 Defaults apply in full: profile `quick`, every phase.
 
 ### `check`
 
-Contrast (Selection): profile `all`. This is the longer, explicit run. It takes a phase token like the bare form: `netcheck check ..dns`.
+Contrast (Selection): profile `all`. This is the longer, explicit run. It takes a phase token like the bare form: `netwat check ..dns`.
 
 ### phase tokens (`dns`, `reach,dns`, `..pub`, `net..`, …)
 
@@ -279,27 +279,27 @@ Contrast (Selection): the methods are DNS-based, a single UDP query each with no
 `quick` uses only Cloudflare, per family. `all` uses every method (Google over v4 only) plus an HTTPS cross-check (`api.ipify.org`, and `api6.ipify.org` for v6, with no proxy).
 - **Disagreement:** a disagreement between methods in the same family is a Warn, since it suggests a proxy or a split path. A family's rows are held until all of its methods finish (bounded by `-t`), so the disagreement can be marked.
 - **No route:** a family with no route collapses to a single Skip row.
-- **Wire code:** queries use netcheck's own minimal DNS wire code (CHAOS TXT, A/AAAA, PTR).
+- **Wire code:** queries use netwat's own minimal DNS wire code (CHAOS TXT, A/AAAA, PTR).
 
 ### `arp`: gateway identity
 
-Contrast (Selection): the default (`quick`) run is local-only and instant. It reads the ARP/NDP tables and the on-disk OUI database, but skips the gateway name lookups (PTR and mDNS), each of which can wait the whole cap when nothing answers. The name lookups run under profile `all` (`check`) and with `-v`. In `quick`, the gateway row's hint is `netcheck arp -v`.
+Contrast (Selection): the default (`quick`) run is local-only and instant. It reads the ARP/NDP tables and the on-disk OUI database, but skips the gateway name lookups (PTR and mDNS), each of which can wait the whole cap when nothing answers. The name lookups run under profile `all` (`check`) and with `-v`. In `quick`, the gateway row's hint is `netwat arp -v`.
 
 Contrast (Selection): the gateway's **self-advertised name** comes from the first source that answers within the cap:
 - PTR via the LAN resolver
 - mDNS reverse lookup (`dns-sd -q <rev>.in-addr.arpa PTR`)
 - DHCP option 12/15 from the offer
 
-The PTR lookup uses netcheck's own wire code: some routers answer without the RD/RA flags, and Go's resolver drops those answers. It asks the DHCP DNS server first, then the gateway. `dns-sd` runs at the same time and stops at its first PTR line.
+The PTR lookup uses netwat's own wire code: some routers answer without the RD/RA flags, and Go's resolver drops those answers. It asks the DHCP DNS server first, then the gateway. `dns-sd` runs at the same time and stops at its first PTR line.
 
 The row shows the OUI (Organizationally Unique Identifier) prefix and its vendor (`e8:2c:6d SmartRG`), or `private` when the MAC is locally administered. The vendor comes from an on-disk database. No table is embedded, and nothing is fetched during a run. The first file found wins:
-1. `$NETCHECK_OUI`
-2. `~/.config/netcheck/oui.txt`
-3. the cache `$XDG_CACHE_HOME/netcheck/manuf`
+1. `$NETWAT_OUI`
+2. `~/.config/netwat/oui.txt`
+3. the cache `$XDG_CACHE_HOME/netwat/manuf`
 4. Homebrew (`/opt/homebrew`, `/usr/local`, `/home/linuxbrew/.linuxbrew`) `share/wireshark/manuf`, `share/arp-scan/ieee-oui.txt` and `share/nmap/nmap-mac-prefixes`
 5. Linux `/usr/share/ieee-data/oui.txt`, `/usr/share/hwdata/oui.txt`, `/usr/share/misc/oui.txt`, `/usr/share/arp-scan/ieee-oui.txt` and `/usr/share/nmap/nmap-mac-prefixes`
 
-With no database, the row's hint is `netcheck oui update`. The default view also shows a v6 gateway row when there is a v6 default route. Under `-v`, the neighbour list leaves out permanent, broadcast and multicast entries.
+With no database, the row's hint is `netwat oui update`. The default view also shows a v6 gateway row when there is a v6 default route. Under `-v`, the neighbour list leaves out permanent, broadcast and multicast entries.
 
 ### `wifi`
 
@@ -318,7 +318,7 @@ Contrast (Output): one compact row in the default view. `-v` gives one row per f
 
 Contrast (Record): local cache management, never logged.
 - **`path`** (the default) prints which database is in use, with its age and entry count.
-- **`update [--force]`** fetches Wireshark's generated `manuf` from `https://www.wireshark.org/download/automated/data/manuf` into the cache. This is a single plain GET, the only fetch netcheck makes outside a check.
+- **`update [--force]`** fetches Wireshark's generated `manuf` from `https://www.wireshark.org/download/automated/data/manuf` into the cache. This is a single plain GET, the only fetch netwat makes outside a check.
   - The new file replaces the cache atomically, and only if it parses to more than 10k entries (the real file is about 59k).
   - A cache younger than 7 days is kept, because the publisher asks for no more than weekly downloads. `--force` overrides this.
 - **Exit codes:** `path` with no database is 1, and an `update` or `clear` failure is 2.
@@ -345,14 +345,14 @@ Poor man's location. Apple matches the Wi-Fi access points in range against a wo
 
 **The simple form** prints one line, and is meant for scripts and prompts:
 
-| you are on | `netcheck place` prints | exit |
+| you are on | `netwat place` prints | exit |
 |---|---|---|
 | a named network | `home mac:e8:2c:6d:00:00:01` | 0 |
 | an unknown router, but known devices | `~home mac:02:00:00:00:00:09` (`~` = inferred) | 0 |
 | an unnamed network | `mac:e8:2c:6d:00:00:01` | 1 |
 | no network | `none` | 2 |
 
-The ID is always the last field and the strongest one available, so `netcheck place | awk '{print $NF}'` works in every case. `-v` adds the evidence, and `--json` dumps everything.
+The ID is always the last field and the strongest one available, so `netwat place | awk '{print $NF}'` works in every case. `-v` adds the evidence, and `--json` dumps everything.
 
 **ID ladder**, strongest first:
 1. `mac:<gateway MAC>`.
@@ -372,7 +372,7 @@ When the default route is a tunnel (a VPN or exit node), the DHCP interface and 
 | `place save NAME` | scans the local tables now, and names this network |
 | `place save NAME --last` | names the last logged network, with no scan |
 | `place save NAME --run REF` | the same for one run: an id, or a negative offset as in `history diff` |
-| `netcheck --place=NAME` | runs the checks, and names the network they ran on |
+| `netwat --place=NAME` | runs the checks, and names the network they ran on |
 | `place list` | every learned network, named or not, most recent first |
 | `place rename OLD NEW` | renames a place |
 | `place forget NAME` | the dual of `save`: removes the name and the saved location, and keeps the learned network |
@@ -383,7 +383,7 @@ A name is one word (letters, digits, `.`, `_`, `-`), compared case-insensitively
 
 | command | does |
 |---|---|
-| `netcheck +cafe` (any check: `dns +cafe`) | runs the checks, and tags that run |
+| `netwat +cafe` (any check: `dns +cafe`) | runs the checks, and tags that run |
 | `place +cafe` | tags this network now, with no checks (`--last` / `--run REF` tag a past run instead) |
 | `place forget +cafe` | removes the tag everywhere, and the locations only it was given to. A named network keeps its own copy, and the output says so |
 
@@ -435,13 +435,13 @@ Contrast (Record): not logged as a run. Names and sweep results aren't stored ye
 
 Later: what the network offers, not only who's on it ([`roadmap.md`](roadmap.md)), and stored names. Port checks belong in a plugin.
 
-### `where` (plugin `netcheck-where`)
+### `where` (plugin `netwat-where`)
 
-Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it (see Signing) and installs it in `~/.config/netcheck/libexec/`.
-- **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netcheck where` asks; `netcheck where --status` never does.
+Contrast: an optional plugin, because macOS has no stock CLI for CoreLocation. `helper/where/build.sh` builds a small app, signs it (see Signing) and installs it in `~/.config/netwat/libexec/`.
+- **Why an app:** macOS grants Location to a signed bundle. The helper holds the permission itself, so the terminal doesn't need it. The first `netwat where` asks; `netwat where --status` never does.
 - **Output:** `LAT LON ±METRES`, or `--json` with `lat`, `lon`, `acc`, and the `ssid` and `bssid` that the same permission unlocks.
 - **With `place`:** `place --where`, `place save NAME --where` and `place +NAME --where` take a fix. It can't be combined with `--last` or `--run`, because the fix is for here and now. If no fix arrives, the name or tag is still saved and the reason is printed.
-- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password). Like ssh-agent, one approval lasts 5 minutes (`OPEN_FOR=SECONDS` at build time, 0 for every time), and ends early on sleep or screen lock. The running helper remembers it, so there's no file to forge; while it's open, other programs can ask too. `netcheck where --status` shows the time left. The choice is compiled into the signed executable, so a caller can neither leave it out nor edit it. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
+- **Sign-off:** any program running as you can start the helper, so the helper asks for Touch ID (or your password). Like ssh-agent, one approval lasts 5 minutes (`OPEN_FOR=SECONDS` at build time, 0 for every time), and ends early on sleep or screen lock. The running helper remembers it, so there's no file to forge; while it's open, other programs can ask too. `netwat where --status` shows the time left. The choice is compiled into the signed executable, so a caller can neither leave it out nor edit it. `CONFIRM=0 helper/where/build.sh` builds one that doesn't ask; then granting Location to it is like granting it to your terminal. To revoke: System Settings > Privacy & Security > Location Services, or delete the app.
 - **Footprint:** unlike `place`, this asks Apple's location service.
 
 **Policy:** the `where` setting decides when a check asks. Without the helper installed, nothing ever asks.
@@ -482,14 +482,14 @@ Gives each app its own lasting identity on this Mac, with no Apple account. macO
 - **Sign-off, like ssh-agent:** the keys live in their own keychain with its own password. It unlocks when you sign and locks itself after 5 minutes (`LOCALSIGN_TTL` seconds) or on sleep. While it is open, anything running as you can sign with it, as with ssh-agent. Keys can't be exported from it.
 - **No CA:** one self-signed certificate per app needs no trust change. A local CA would need to be trusted for code signing on this Mac before `codesign` accepts its certificates (measured on macOS 15.8), and would add a key that can mint identities for any app. It would only pay off for a rule that covers "all my apps" at once.
 - **What it doesn't do:** it doesn't satisfy Gatekeeper on other Macs, and it can't pre-approve permission prompts. macOS still asks once per app.
-- `helper/where/build.sh` uses the `netcheck-where` identity when it exists, else `$SIGN_ID`, else an ad-hoc signature.
+- `helper/where/build.sh` uses the `netwat-where` identity when it exists, else `$SIGN_ID`, else an ad-hoc signature.
 
 ## Single-file distribution (gorun)
 
-`go run ./tools/gorun` writes `dist/netcheck.go`: one executable Go file holding the readable source of the whole tool.
-- **Running it:** `./netcheck.go dns:cf`. It uses [gorun](https://github.com/erning/gorun) if installed, else the `go` command. The first run compiles, later runs start from `~/.cache/netcheck/`. Exit codes are netcheck's own, unlike `go run`.
+`go run ./tools/gorun` writes `dist/netwat.go`: one executable Go file holding the readable source of the whole tool.
+- **Running it:** `./netwat.go dns:cf`. It uses [gorun](https://github.com/erning/gorun) if installed, else the `go` command. The first run compiles, later runs start from `~/.cache/netwat/`. Exit codes are netwat's own, unlike `go run`.
 - **Dependencies:** a Go toolchain only. The `modernc` backend is left out, so nothing is downloaded.
-- **Tests:** `./netcheck.go --self-test [go test flags]` runs the bundled test suite. It is recognised only as the first argument, and `help` doesn't list it.
+- **Tests:** `./netwat.go --self-test [go test flags]` runs the bundled test suite. It is recognised only as the first argument, and `help` doesn't list it.
 
 ## Status
 
@@ -506,7 +506,7 @@ Gives each app its own lasting identity on this Mac, with no Apple account. macO
 | SQLite history, raw capture, `history diff`, JSONL import | done (0.5.4) |
 | interface filter `-i` | done (0.5.2) |
 | `place`: learned networks, names, conflicts, inference | done (0.5.15) |
-| `netcheck-where` helper app, `place --where` | done (0.5.16) |
+| `netwat-where` helper app, `place --where` | done (0.5.16) |
 | `+NAME` tags | done (0.5.18) |
 | `localsign.sh`, Touch ID sign-off in the helper | done (0.5.19) |
 | `config`, every setting in every layer | done (0.5.21) |
@@ -517,7 +517,7 @@ Gives each app its own lasting identity on this Mac, with no Apple account. macO
 
 ## Parked: the resolver (separate binary)
 
-Nameserver swapping belongs here, not in netcheck. The resolver is a local DNS server along the lines of Tailscale's MagicDNS or acme-dns, and it reuses netcheck's probes:
+Nameserver swapping belongs here, not in netwat. The resolver is a local DNS server along the lines of Tailscale's MagicDNS or acme-dns, and it reuses netwat's probes:
 - local rules and filters for inclusion
 - its own status history and logging
 - optional query logging with levels of anonymization
@@ -527,10 +527,10 @@ The model: rules (forward, block, allow by client) grouped into profiles, and pr
 
 ## Examples
 
-The selection examples live in one table (`internal/app/examples.go`). A golden test parses every example and checks its canonical form and expansion (`internal/app/testdata/examples.golden`, refreshed with `go test ./internal/app -run Examples -update`). The same table prints in `netcheck help select`, with the forms that need no quoting first.
+The selection examples live in one table (`internal/app/examples.go`). A golden test parses every example and checks its canonical form and expansion (`internal/app/testdata/examples.golden`, refreshed with `go test ./internal/app -run Examples -update`). The same table prints in `netwat help select`, with the forms that need no quoting first.
 
 ## Open questions
 
-1. **shell-safe alternation:** the user asked for `( … )` groups, but parentheses need quoting in bash and zsh. A shell-safe alternative is `,` for alternatives within a dimension, `:` to narrow, and separate arguments as separate parts: `netcheck reach:v4 dns:cf,quad9:A,AAAA`. Here record types are one more facet dimension, and shell brace expansion (`dns:{cf,quad9}`) works for free. The cost is that today's `reach,dns` phase list becomes the same "alternatives" rule, applied to the phase dimension. Keep `( )`, switch, or accept both with one canonical form?
+1. **shell-safe alternation:** the user asked for `( … )` groups, but parentheses need quoting in bash and zsh. A shell-safe alternative is `,` for alternatives within a dimension, `:` to narrow, and separate arguments as separate parts: `netwat reach:v4 dns:cf,quad9:A,AAAA`. Here record types are one more facet dimension, and shell brace expansion (`dns:{cf,quad9}`) works for free. The cost is that today's `reach,dns` phase list becomes the same "alternatives" rule, applied to the phase dimension. Keep `( )`, switch, or accept both with one canonical form?
 
 2. **other:** add or modify anything.

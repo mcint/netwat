@@ -52,7 +52,7 @@ func TestShCap(t *testing.T) {
 	if len(rl.All()) != 2 {
 		t.Fatalf("raw %d", len(rl.All()))
 	}
-	if out, _ := shCap(ctx, time.Second, "netcheck-no-such-command"); out != "" {
+	if out, _ := shCap(ctx, time.Second, "netwat-no-such-command"); out != "" {
 		t.Fatal("missing command produced output")
 	}
 }

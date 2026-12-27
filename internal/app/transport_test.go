@@ -50,7 +50,7 @@ func TestVerdictPublicDownSystemUp(t *testing.T) {
 	}
 }
 
-// The command word may follow flags: `netcheck --no-log check dns`.
+// The command word may follow flags: `netwat --no-log check dns`.
 func TestSplitCommand(t *testing.T) {
 	for _, c := range []struct {
 		in       []string
@@ -61,10 +61,10 @@ func TestSplitCommand(t *testing.T) {
 		{[]string{"--no-log", "check", "dns"}, "check", []string{"--no-log", "dns"}},
 		{[]string{"-t", "1s", "history"}, "history", []string{"-t", "1s"}},
 		{[]string{"-t=1s", "dns:cf"}, "dns:cf", []string{"-t=1s"}},
-		{[]string{"--profile", "all", "-v"}, "netcheck", []string{"--profile", "all", "-v"}},
-		{[]string{"-v"}, "netcheck", []string{"-v"}},
-		{nil, "netcheck", nil},
-		{[]string{"--", "check"}, "netcheck", []string{"--", "check"}},
+		{[]string{"--profile", "all", "-v"}, "netwat", []string{"--profile", "all", "-v"}},
+		{[]string{"-v"}, "netwat", []string{"-v"}},
+		{nil, "netwat", nil},
+		{[]string{"--", "check"}, "netwat", []string{"--", "check"}},
 	} {
 		cmd, rest := splitCommand(c.in)
 		if cmd != c.cmd || !reflect.DeepEqual(rest, c.restWant) {

@@ -23,7 +23,7 @@ func TestLiteralRoundTrips(t *testing.T) {
 	}
 }
 
-// The bundle runs as a script, with and without gorun, and passes netcheck's
+// The bundle runs as a script, with and without gorun, and passes netwat's
 // exit codes through. It must work far from the repo, its go.mod and its cache.
 func TestBundleRuns(t *testing.T) {
 	if testing.Short() {
@@ -37,7 +37,7 @@ func TestBundleRuns(t *testing.T) {
 		t.Fatalf("unexpected contents (%d files)", n)
 	}
 	dir := t.TempDir()
-	script := filepath.Join(dir, "netcheck.go")
+	script := filepath.Join(dir, "netwat.go")
 	if err := os.WriteFile(script, src, 0o755); err != nil {
 		t.Fatal(err)
 	}

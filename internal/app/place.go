@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/oui"
-	"github.com/mcint/netcheck/internal/store"
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/oui"
+	"github.com/mcint/netwat/internal/store"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 // ---------------------------------------------------------------- fingerprint
@@ -174,7 +174,7 @@ type knownNet struct {
 	Moves       *bool     // --moves / --stays; nil means work it out
 }
 
-// locFix is one answer from the netcheck-where helper.
+// locFix is one answer from the netwat-where helper.
 type locFix struct {
 	Lat  float64 `json:"lat"`
 	Lon  float64 `json:"lon"`
@@ -414,7 +414,7 @@ func addTags(s store.Store, fp netFP, run int64, at time.Time, tags []string) er
 	return s.Exec(st...)
 }
 
-// tagRun: `netcheck +cafe`. Never changes the verdict or exit code.
+// tagRun: `netwat +cafe`. Never changes the verdict or exit code.
 func tagRun(o *Opts, ni *NetInfo, logged bool) []string {
 	fp := fingerprint(ni, rawNeighs(o.Raw))
 	if ni == nil {
@@ -571,11 +571,11 @@ func savePlace(s store.Store, fp netFP, name string, add, force bool) ([]string,
 	}
 	if !force {
 		if cur != nil && cur.Place != "" {
-			return nil, fmt.Errorf("%w: this network is already %s (%s)\n  rename the place: netcheck place rename %s %s\n  relabel only this network: --force",
+			return nil, fmt.Errorf("%w: this network is already %s (%s)\n  rename the place: netwat place rename %s %s\n  relabel only this network: --force",
 				errConflict, cur.Place, cur, cur.Place, name)
 		}
 		if p, n := byDevices(nets, fp); p != "" && !strings.EqualFold(p, name) {
-			return nil, fmt.Errorf("%w: %d devices here are known from %s\n  same place, new router: netcheck place save %s --add\n  really a different place: --force",
+			return nil, fmt.Errorf("%w: %d devices here are known from %s\n  same place, new router: netwat place save %s --add\n  really a different place: --force",
 				errConflict, n, p, p)
 		}
 	}
@@ -594,7 +594,7 @@ func savePlace(s store.Store, fp netFP, name string, add, force bool) ([]string,
 		name = others[0].Place // keep the spelling in use
 	}
 	if yes, why := travels(fp, cur); yes {
-		notes = append(notes, "this is a hotspot ("+why+"), so the name travels with it; for a one-off: netcheck place +"+name+"; if it stays put: --stays")
+		notes = append(notes, "this is a hotspot ("+why+"), so the name travels with it; for a one-off: netwat place +"+name+"; if it stays put: --stays")
 	}
 	if !strongID(id) {
 		notes = append(notes, "weak ID (gateway MAC unknown): matches will show as ~"+name)
@@ -677,7 +677,7 @@ func nameRun(o *Opts, ni *NetInfo) (place string, notes []string) {
 	defer s.Close()
 	notes, err = savePlace(s, fp, o.Place, false, false)
 	if err != nil {
-		notes = []string{err.Error() + "\n  (without rescanning: netcheck place save " + o.Place + " --last --add or --force)"}
+		notes = []string{err.Error() + "\n  (without rescanning: netwat place save " + o.Place + " --last --add or --force)"}
 	}
 	if nets, err := loadNets(s); err == nil {
 		place = matchPlace(nets, fp).label()
@@ -687,12 +687,12 @@ func nameRun(o *Opts, ni *NetInfo) (place string, notes []string) {
 
 // ---------------------------------------------------------------- command
 
-const placeUsage = `usage: netcheck place [-v | --json]            one line: NAME ID, or just the ID if unnamed
-       netcheck place save NAME [--last | --run REF] [--add] [--force] [--moves | --stays]
-       netcheck place [save NAME | +NAME] --where   also ask the Location helper (helper/where/build.sh)
-       netcheck place +NAME [--last | --run REF]   one-off tag: where you are this time
-       netcheck place list | rename OLD NEW | forget NAME | forget +NAME
-       netcheck --place=NAME                   run the checks, then name the network
+const placeUsage = `usage: netwat place [-v | --json]            one line: NAME ID, or just the ID if unnamed
+       netwat place save NAME [--last | --run REF] [--add] [--force] [--moves | --stays]
+       netwat place [save NAME | +NAME] --where   also ask the Location helper (helper/where/build.sh)
+       netwat place +NAME [--last | --run REF]   one-off tag: where you are this time
+       netwat place list | rename OLD NEW | forget NAME | forget +NAME
+       netwat --place=NAME                   run the checks, then name the network
 exit: 0 named · 1 unnamed or refused · 2 no network · 3 usage
 `
 
@@ -711,7 +711,7 @@ func placeCmd(w io.Writer, args []string) int {
 	moves := fs.Bool("moves", false, "")
 	stays := fs.Bool("stays", false, "")
 	usageErr := func(msg string) int {
-		fmt.Fprintf(w, "netcheck place: %s\n%s", msg, placeUsage)
+		fmt.Fprintf(w, "netwat place: %s\n%s", msg, placeUsage)
 		return 3
 	}
 	var pos []string
@@ -739,7 +739,7 @@ func placeCmd(w io.Writer, args []string) int {
 		var err error
 		for _, w := range pos {
 			if !strings.HasPrefix(w, "+") {
-				return usageErr("tags stand alone: netcheck place +NAME …")
+				return usageErr("tags stand alone: netwat place +NAME …")
 			}
 		}
 		if tags, err = parseTags(pos); err != nil {
@@ -795,7 +795,7 @@ func placeCmd(w io.Writer, args []string) int {
 	var err error
 	if _, serr := os.Stat(dbPath()); serr == nil || sub == "save" || sub == "list" || sub == "tag" || *where {
 		if s, err = openHistory(dbPath()); err != nil {
-			fmt.Fprintln(os.Stderr, "netcheck: place:", err)
+			fmt.Fprintln(os.Stderr, "netwat: place:", err)
 			if sub != "" {
 				return 1
 			}
@@ -805,7 +805,7 @@ func placeCmd(w io.Writer, args []string) int {
 		}
 	}
 	fail := func(err error) int {
-		fmt.Fprintln(w, "netcheck place:", termsafe.Lines(err.Error()))
+		fmt.Fprintln(w, "netwat place:", termsafe.Lines(err.Error()))
 		if errors.Is(err, errUsage) {
 			return 3
 		}
@@ -831,7 +831,7 @@ func placeCmd(w io.Writer, args []string) int {
 			}
 			fmt.Fprintf(w, "forgot %s, and where it was\n", pos[0])
 			for _, p := range kept {
-				fmt.Fprintf(w, "%s still has that location as its own; to drop it: netcheck place forget %s\n", p, p)
+				fmt.Fprintf(w, "%s still has that location as its own; to drop it: netwat place forget %s\n", p, p)
 			}
 			return 0
 		}
@@ -859,7 +859,7 @@ func placeCmd(w io.Writer, args []string) int {
 				at, _ = time.Parse(time.RFC3339Nano, rows[0].Str("ts"))
 			}
 		} else if fp = placeScan(); fp.id() == "none" {
-			fmt.Fprintln(w, "netcheck place: no network to tag")
+			fmt.Fprintln(w, "netwat place: no network to tag")
 			return 2
 		}
 		if err := addTags(s, fp, id, at, tags); err != nil {
@@ -877,7 +877,7 @@ func placeCmd(w io.Writer, args []string) int {
 				return fail(err)
 			}
 		} else if fp = placeScan(); fp.id() == "none" {
-			fmt.Fprintln(w, "netcheck place: no network to name")
+			fmt.Fprintln(w, "netwat place: no network to name")
 			return 2
 		}
 		notes, err := savePlace(s, fp, pos[0], *add, *force)
@@ -906,7 +906,7 @@ func placeCmd(w io.Writer, args []string) int {
 	var nets []knownNet
 	if s != nil {
 		if nets, err = loadNets(s); err != nil {
-			fmt.Fprintln(os.Stderr, "netcheck: place:", err)
+			fmt.Fprintln(os.Stderr, "netwat: place:", err)
 		}
 	}
 	m := matchPlace(nets, fp)
@@ -991,7 +991,7 @@ func relabel(s store.Store, from, to string) error {
 					store.Stmt{SQL: wipeFix + " WHERE net = ? AND coalesce(tag, '') = ''", Args: []any{k.Key}})
 			}
 		case strings.EqualFold(k.Place, to):
-			return fmt.Errorf("%w: %s is in use (%s)\n  to merge, name this network with: netcheck place save %s --add --force", errConflict, k.Place, k, k.Place)
+			return fmt.Errorf("%w: %s is in use (%s)\n  to merge, name this network with: netwat place save %s --add --force", errConflict, k.Place, k, k.Place)
 		}
 	}
 	if len(st) == 0 {
@@ -1053,7 +1053,7 @@ func writePlace(w io.Writer, fp netFP, m placeMatch, verbose, asJSON bool) {
 		row("tagged", tagCounts(k.Tags))
 	}
 	if m.Name == "" {
-		row("name it", "netcheck place save NAME")
+		row("name it", "netwat place save NAME")
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 // Row is one result row. The database keeps text exactly as the network sent

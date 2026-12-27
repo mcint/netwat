@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 type printer struct {
@@ -70,10 +70,10 @@ func (p *printer) header() {
 	}
 	rest := fmt.Sprintf(" %s · %s/%s · %s · %s", version,
 		runtime.GOOS, runtime.GOARCH, time.Now().Format("2006-01-02 15:04:05"), p.o.Profile)
-	if p.clip && p.width > len("netcheck")+1 && len([]rune(rest))+len("netcheck") > p.width {
-		rest = string([]rune(rest)[:p.width-len("netcheck")-1]) + "…"
+	if p.clip && p.width > len("netwat")+1 && len([]rune(rest))+len("netwat") > p.width {
+		rest = string([]rune(rest)[:p.width-len("netwat")-1]) + "…"
 	}
-	fmt.Fprintln(p.w, p.c("1", "netcheck")+rest)
+	fmt.Fprintln(p.w, p.c("1", "netwat")+rest)
 	if p.o.V >= 2 {
 		var implicit []string
 		for _, ph := range phaseOrder {
@@ -185,7 +185,7 @@ func (p *printer) summary(v Verdict, n int, dur time.Duration, ni *NetInfo, logP
 			"checks": n, "ms": ms(dur), "netid": netID(ni), "log": logPath, "place": p.place,
 		})
 		for _, n := range p.placeNotes { // stdout stays JSON
-			fmt.Fprintln(os.Stderr, "netcheck: place:", termsafe.Lines(n))
+			fmt.Fprintln(os.Stderr, "netwat: place:", termsafe.Lines(n))
 		}
 		return
 	}

@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/oui"
-	"github.com/mcint/netcheck/internal/store"
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/oui"
+	"github.com/mcint/netwat/internal/store"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 const (
@@ -49,11 +49,11 @@ var (
 	lanGap = 20 * time.Millisecond // between DNS queries; sweeps use a quarter
 )
 
-const lanUsage = `usage: netcheck lan [--since DUR | --all] [--json]   devices seen here in the last 24h; sends nothing
-       netcheck lan --net REF                       another network, from history (place name or ID)
-       netcheck lan --names                         ask the LAN DNS server for each device's name
-       netcheck lan --sweep [--force]               nudge every address first (1 datagram each)
-       netcheck lan dns [--json]                    each LAN DNS server: what it answers, which names it knows
+const lanUsage = `usage: netwat lan [--since DUR | --all] [--json]   devices seen here in the last 24h; sends nothing
+       netwat lan --net REF                       another network, from history (place name or ID)
+       netwat lan --names                         ask the LAN DNS server for each device's name
+       netwat lan --sweep [--force]               nudge every address first (1 datagram each)
+       netwat lan dns [--json]                    each LAN DNS server: what it answers, which names it knows
 `
 
 // lanDev is one device: a MAC and everything known about it here.
@@ -275,7 +275,7 @@ func lanCmd(w io.Writer, args []string) int {
 	force := fs.Bool("force", false, "")
 	ref := fs.String("net", "", "")
 	usageErr := func(msg string) int {
-		fmt.Fprintf(w, "netcheck lan: %s\n%s", msg, lanUsage)
+		fmt.Fprintf(w, "netwat lan: %s\n%s", msg, lanUsage)
 		return 3
 	}
 	var pos []string
@@ -329,12 +329,12 @@ func lanCmd(w io.Writer, args []string) int {
 	)
 	if *ref != "" {
 		if serr != nil {
-			fmt.Fprintln(w, "netcheck lan:", serr)
+			fmt.Fprintln(w, "netwat lan:", serr)
 			return 1
 		}
 		k := findNet(nets, *ref)
 		if k == nil {
-			fmt.Fprintf(w, "netcheck lan: no network %q (see: netcheck place list)\n", *ref)
+			fmt.Fprintf(w, "netwat lan: no network %q (see: netwat place list)\n", *ref)
 			return 1
 		}
 		fp, key, place = k.netFP, k.Key, k.Place
@@ -342,7 +342,7 @@ func lanCmd(w io.Writer, args []string) int {
 		ni, table = lanScan(ctx)
 		fp = fingerprint(ni, table)
 		if key = fp.id(); key == "none" {
-			fmt.Fprintln(w, "netcheck lan: no network")
+			fmt.Fprintln(w, "netwat lan: no network")
 			return 2
 		}
 		ifc = lanIface(ni)
@@ -350,12 +350,12 @@ func lanCmd(w io.Writer, args []string) int {
 		place = m.Name
 		if *sweep {
 			if (place == "" || m.Inferred) && !*force {
-				fmt.Fprintln(w, "netcheck lan: not sweeping a network you haven't named, since it may be someone else's.\n  name it: netcheck place save NAME   or sweep anyway: --force")
+				fmt.Fprintln(w, "netwat lan: not sweeping a network you haven't named, since it may be someone else's.\n  name it: netwat place save NAME   or sweep anyway: --force")
 				return 1
 			}
 			ips, err := sweepTargets(fp.LAN, ownIPs(ni))
 			if err != nil {
-				fmt.Fprintln(w, "netcheck lan: can't sweep:", err)
+				fmt.Fprintln(w, "netwat lan: can't sweep:", err)
 				return 1
 			}
 			sent := 0
@@ -408,7 +408,7 @@ func lanCmd(w io.Writer, args []string) int {
 	}
 	vendors, db := oui.Vendors(macs)
 	if db == "" && len(macs) > 0 {
-		notes = append(notes, "no vendor names: run netcheck oui update")
+		notes = append(notes, "no vendor names: run netwat oui update")
 	}
 	for _, d := range devs {
 		d.Vendor = vendors[d.MAC]

@@ -15,7 +15,7 @@ func TestSettingsLayers(t *testing.T) {
 		"profiles": {"mine": {"reach": ["9.9.9.9"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"NETCHECK_LOG": "1", "NETCHECK_HINTS": ""}
+	env := map[string]string{"NETWAT_LOG": "1", "NETWAT_HINTS": ""}
 	getenv := func(k string) string { return env[k] }
 
 	s, err := loadSettings(cfg, getenv)
@@ -86,7 +86,7 @@ func TestSettingsCheck(t *testing.T) {
 		return s, s.check()
 	}
 	s, err := load(`{"timeout":"500ms","family":6,"name":["a.example","b.example"],"tcp":true,"where":false,"verbose":2,"log":null,"tiemout":"1s"}`,
-		map[string]string{"NETCHECK_SERVER": "192.0.2.1, 192.0.2.2", "NETCHECK_WHERE": "NEW"})
+		map[string]string{"NETWAT_SERVER": "192.0.2.1, 192.0.2.2", "NETWAT_WHERE": "NEW"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +102,8 @@ func TestSettingsCheck(t *testing.T) {
 		t.Errorf("a misspelt key must be reported: %v", s.Unknown)
 	}
 	// unreadable values are errors that name their layer, not silent defaults
-	for env, val := range map[string]string{"NETCHECK_LOG": "maybe", "NETCHECK_TIMEOUT": "2", "NETCHECK_WHERE": "sometimes",
-		"NETCHECK_VERBOSE": "9", "NETCHECK_FAMILY": "ipx", "NETCHECK_ORDER": "random", "NETCHECK_FOCUS": "bogus"} {
+	for env, val := range map[string]string{"NETWAT_LOG": "maybe", "NETWAT_TIMEOUT": "2", "NETWAT_WHERE": "sometimes",
+		"NETWAT_VERBOSE": "9", "NETWAT_FAMILY": "ipx", "NETWAT_ORDER": "random", "NETWAT_FOCUS": "bogus"} {
 		if _, err := load(`{}`, map[string]string{env: val}); err == nil || !strings.Contains(err.Error(), env) {
 			t.Errorf("%s=%s: err %v", env, val, err)
 		}

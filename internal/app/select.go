@@ -27,7 +27,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 // filterWords: word → {dimension, canonical value}. Captive endpoint names

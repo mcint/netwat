@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 // DoT and DoH run against local TLS servers whose certificate (httptest's,

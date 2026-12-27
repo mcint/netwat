@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 // bigManuf: n synthetic manuf lines, enough to pass the update sanity check.
@@ -46,7 +46,7 @@ func TestOUIUpdateAtomic(t *testing.T) {
 	dir := t.TempDir()
 	fakeOUIRoots(t, dir)
 	env := ouiEnv{getenv: envMap(map[string]string{"XDG_CACHE_HOME": filepath.Join(dir, "cache")}), home: filepath.Join(dir, "home")}
-	cache := filepath.Join(dir, "cache", "netcheck", "manuf")
+	cache := filepath.Join(dir, "cache", "netwat", "manuf")
 	hits := withOUIServer(t, bigManuf(ouiMinEntries+1), http.StatusOK)
 
 	var out bytes.Buffer
@@ -96,7 +96,7 @@ func TestOUIUpdateWeeklyGuard(t *testing.T) {
 	dir := t.TempDir()
 	fakeOUIRoots(t, dir)
 	env := ouiEnv{getenv: envMap(map[string]string{"XDG_CACHE_HOME": filepath.Join(dir, "cache")}), home: filepath.Join(dir, "home")}
-	cache := filepath.Join(dir, "cache", "netcheck", "manuf")
+	cache := filepath.Join(dir, "cache", "netwat", "manuf")
 	hits := withOUIServer(t, bigManuf(ouiMinEntries+1), http.StatusOK)
 	var out bytes.Buffer
 	if rc := ouiCmd([]string{"update"}, &out, env); rc != 0 || *hits != 1 {
@@ -122,11 +122,11 @@ func TestOUIPathAndClear(t *testing.T) {
 	dir := t.TempDir()
 	fakeOUIRoots(t, dir)
 	env := ouiEnv{getenv: envMap(nil), home: filepath.Join(dir, "home")}
-	cache := filepath.Join(dir, "home", ".cache", "netcheck", "manuf")
+	cache := filepath.Join(dir, "home", ".cache", "netwat", "manuf")
 
 	var out bytes.Buffer
 	if rc := ouiCmd(nil, &out, env); rc != 1 || !strings.HasPrefix(out.String(), "none") ||
-		!strings.Contains(out.String(), cache) || !strings.Contains(out.String(), "netcheck oui update") {
+		!strings.Contains(out.String(), cache) || !strings.Contains(out.String(), "netwat oui update") {
 		t.Errorf("none: rc %d %q", rc, out.String())
 	}
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {

@@ -31,26 +31,26 @@ var (
 	}
 )
 
-// CachePath: where `netcheck oui update` writes.
+// CachePath: where `netwat oui update` writes.
 func CachePath(getenv func(string) string, home string) string {
 	base := getenv("XDG_CACHE_HOME")
 	if base == "" {
 		base = filepath.Join(home, ".cache")
 	}
-	return filepath.Join(base, "netcheck", "manuf")
+	return filepath.Join(base, "netwat", "manuf")
 }
 
 // Paths: every candidate database, highest precedence first.
 func Paths(getenv func(string) string, home string) []string {
 	var ps []string
-	if p := getenv("NETCHECK_OUI"); p != "" {
+	if p := getenv("NETWAT_OUI"); p != "" {
 		ps = append(ps, p)
 	}
 	cfg := getenv("XDG_CONFIG_HOME")
 	if cfg == "" {
 		cfg = filepath.Join(home, ".config")
 	}
-	ps = append(ps, filepath.Join(cfg, "netcheck", "oui.txt"), CachePath(getenv, home))
+	ps = append(ps, filepath.Join(cfg, "netwat", "oui.txt"), CachePath(getenv, home))
 	for _, pre := range BrewRoots {
 		ps = append(ps,
 			filepath.Join(pre, "share", "wireshark", "manuf"),

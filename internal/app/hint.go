@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 // hintFor returns the hint for row x on goos ("" when there is none). arg is

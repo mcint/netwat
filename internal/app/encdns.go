@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 // encEndpoint: a public resolver's DoT hostname and DoH URL.

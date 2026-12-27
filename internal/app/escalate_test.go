@@ -73,7 +73,7 @@ func TestEscalatedHeader(t *testing.T) {
 
 func TestEscalateSettingDefaultOff(t *testing.T) {
 	s, err := loadSettings(t.TempDir()+"/none.json", func(k string) string {
-		if k == "NETCHECK_ESCALATE" {
+		if k == "NETWAT_ESCALATE" {
 			return "1"
 		}
 		return ""

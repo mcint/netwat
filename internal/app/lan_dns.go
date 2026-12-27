@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/dnswire"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 const (

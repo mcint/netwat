@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 type pubMethod struct {

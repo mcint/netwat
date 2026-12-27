@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
-	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netwat/internal/dnswire"
+	"github.com/mcint/netwat/internal/store"
 )
 
 const lanArpNow = `? (192.168.42.1) at e8:2c:6d:0:0:1 on en0 ifscope [ethernet]
@@ -36,8 +36,8 @@ func lanSetup(t *testing.T, named bool) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
-	t.Setenv("NETCHECK_DB", filepath.Join(dir, "h.db"))
-	t.Setenv("NETCHECK_LOG_FILE", filepath.Join(dir, "none.jsonl"))
+	t.Setenv("NETWAT_DB", filepath.Join(dir, "h.db"))
+	t.Setenv("NETWAT_LOG_FILE", filepath.Join(dir, "none.jsonl"))
 	oldScan, oldAsk, oldPoke, oldGap := lanScan, lanAsk, lanPoke, lanGap
 	t.Cleanup(func() { lanScan, lanAsk, lanPoke, lanGap = oldScan, oldAsk, oldPoke, oldGap })
 	lanGap = 0

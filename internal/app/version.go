@@ -10,11 +10,11 @@ import (
 	"strings"
 )
 
-const baseVersion = "0.5.28"
+const baseVersion = "0.6.0"
 
 var version = baseVersion // Main replaces it with the stamped form
 
-// buildVersion takes the two -ldflags -X stamps from cmd/netcheck: devN, the
+// buildVersion takes the two -ldflags -X stamps from cmd/netwat: devN, the
 // commit count, and bundleRev, set by the single-file bundle, which builds
 // outside the repo.
 func buildVersion(devN, bundleRev string) string {

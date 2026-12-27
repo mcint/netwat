@@ -1,7 +1,7 @@
 package app
 
-// `netcheck oui [path | update | clear]`: manage the OUI vendor database.
-// Never logged. `update` is the only fetch netcheck makes outside a check;
+// `netwat oui [path | update | clear]`: manage the OUI vendor database.
+// Never logged. `update` is the only fetch netwat makes outside a check;
 // a check run only ever reads what is already on disk.
 
 import (
@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 // ouiURL is Wireshark's generated manuf; a var so tests can serve their own.
@@ -59,7 +59,7 @@ func ouiCmd(args []string, w io.Writer, env ouiEnv) int {
 		}
 		n, err := ouiUpdate(cache)
 		if err != nil {
-			fmt.Fprintln(w, "netcheck oui update:", err)
+			fmt.Fprintln(w, "netwat oui update:", err)
 			return 2
 		}
 		fmt.Fprintf(w, "%d entries → %s\n", n, cache)
@@ -75,12 +75,12 @@ func ouiCmd(args []string, w io.Writer, env ouiEnv) int {
 		case errors.Is(err, os.ErrNotExist):
 			fmt.Fprintln(w, "no cache at", cache)
 		default:
-			fmt.Fprintln(w, "netcheck oui clear:", err)
+			fmt.Fprintln(w, "netwat oui clear:", err)
 			return 2
 		}
 		return 0
 	}
-	fmt.Fprintln(w, "usage: netcheck oui [path | update [--force] | clear]")
+	fmt.Fprintln(w, "usage: netwat oui [path | update [--force] | clear]")
 	return 3
 }
 
@@ -90,24 +90,24 @@ func ouiPathCmd(w io.Writer, env ouiEnv) int {
 	p := oui.Find(cands)
 	if p == "" {
 		fmt.Fprintln(w, "none; searched, first found wins:")
-		if env.getenv("NETCHECK_OUI") == "" {
-			fmt.Fprintln(w, "  $NETCHECK_OUI (unset)")
+		if env.getenv("NETWAT_OUI") == "" {
+			fmt.Fprintln(w, "  $NETWAT_OUI (unset)")
 		}
 		for _, c := range cands {
 			fmt.Fprintln(w, "  "+c)
 		}
-		fmt.Fprintln(w, "fetch one: netcheck oui update")
+		fmt.Fprintln(w, "fetch one: netwat oui update")
 		return 1
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		fmt.Fprintln(w, "netcheck oui:", err)
+		fmt.Fprintln(w, "netwat oui:", err)
 		return 2
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		fmt.Fprintln(w, "netcheck oui:", err)
+		fmt.Fprintln(w, "netwat oui:", err)
 		return 2
 	}
 	fmt.Fprintf(w, "%s  (age %s, %d entries)\n", p, ageString(time.Since(fi.ModTime())), oui.Count(f))

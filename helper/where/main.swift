@@ -1,4 +1,4 @@
-// netcheck-where: location fixes from CoreLocation, for `netcheck where`.
+// netwat-where: location fixes from CoreLocation, for `netwat where`.
 // Runs as its own app so the Location permission belongs to it and not to the
 // terminal (docs/specs/cli.md § where).
 //
@@ -101,7 +101,7 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
     }
 
     func fail(_ why: String) {
-        current?.answer(["error": why], "netcheck-where: " + why, 1)
+        current?.answer(["error": why], "netwat-where: " + why, 1)
         done()
     }
 
@@ -133,7 +133,7 @@ final class Helper: NSObject, NSApplicationDelegate, CLLocationManagerDelegate {
                 self.after(r.timeout) { self.fail("no fix within \(Int(r.timeout))s") }
             }
         default:
-            fail("Location is \(name): System Settings > Privacy & Security > Location Services > netcheck-where")
+            fail("Location is \(name): System Settings > Privacy & Security > Location Services > netwat-where")
         }
     }
 

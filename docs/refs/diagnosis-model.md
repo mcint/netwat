@@ -2,7 +2,7 @@
 title: Diagnosis model: layers, symptoms, blast radius
 date: 2026-12-26
 kind: ref
-tldr: The model behind netcheck's phases and verdicts. Layers 0 to 9 from "it just works" to public resolvers, the ten symptoms people arrive with, and the B0 to B6 tags that say how far a fix reaches.
+tldr: The model behind netwat's phases and verdicts. Layers 0 to 9 from "it just works" to public resolvers, the ten symptoms people arrive with, and the B0 to B6 tags that say how far a fix reaches.
 ---
 
 # Diagnosis model
@@ -45,7 +45,7 @@ Resolvers at different layers can disagree, and the disagreement is the diagnosi
 
 ## Blast radius
 
-Diagnose at the narrowest layer first, and prefer the fix that reaches least. Any fix netcheck offers is a dry run by default and says how far it reaches:
+Diagnose at the narrowest layer first, and prefer the fix that reaches least. Any fix netwat offers is a dry run by default and says how far it reaches:
 
 | tag | reaches |
 |---|---|

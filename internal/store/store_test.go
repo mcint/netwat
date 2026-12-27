@@ -33,7 +33,7 @@ var hostile = []string{
 	"\"double\" `back` [bracket]",
 	"line1\nline2\r\nline3",
 	"\n.shell echo pwned\n",
-	"\n.output /tmp/netcheck-pwned\n",
+	"\n.output /tmp/netwat-pwned\n",
 	"; .tables ;",
 	"a ? b ?? c",
 	"$1 :name @x ?1",

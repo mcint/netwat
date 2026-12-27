@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 // Record types beyond A/AAAA (docs/specs/cli.md § Probe filters, Phase

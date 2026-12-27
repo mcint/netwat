@@ -1,7 +1,7 @@
-// gorun packs netcheck into one executable Go file (docs/specs/cli.md
+// gorun packs netwat into one executable Go file (docs/specs/cli.md
 // § Single-file distribution). Run from the repo root:
 //
-//	go run ./tools/gorun              # writes dist/netcheck.go
+//	go run ./tools/gorun              # writes dist/netwat.go
 //	go run ./tools/gorun -o FILE -rev REV
 //
 // The result is launcher.go.txt plus every source file as a readable string.
@@ -28,7 +28,7 @@ import (
 var launcher string
 
 func main() {
-	out := flag.String("o", filepath.Join("dist", "netcheck.go"), "output file")
+	out := flag.String("o", filepath.Join("dist", "netwat.go"), "output file")
 	rev := flag.String("rev", "", "revision to stamp (default: git describe)")
 	flag.Parse()
 	if *rev == "" {
@@ -88,8 +88,8 @@ func pack(dir, rev string) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	goVer, modVer := goLine.FindString(string(mod)), modLine.FindString(string(mod))
-	if files["cmd/netcheck/main.go"] == "" || goVer == "" || modVer == "" {
-		return nil, 0, fmt.Errorf("%s is not the netcheck source tree", dir)
+	if files["cmd/netwat/main.go"] == "" || goVer == "" || modVer == "" {
+		return nil, 0, fmt.Errorf("%s is not the netwat source tree", dir)
 	}
 	files["go.mod"] = modVer + "\n\n" + goVer + "\n"
 

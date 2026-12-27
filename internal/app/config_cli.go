@@ -1,6 +1,6 @@
 package app
 
-// netcheck config: what is set, by which layer, and changing the file
+// netwat config: what is set, by which layer, and changing the file
 // (docs/specs/cli.md § config).
 
 import (
@@ -14,15 +14,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
-const configUsage = `usage: netcheck config                  every setting, its value, and the layer that set it
-       netcheck config get KEY          just the value
-       netcheck config set KEY VALUE    write it to the config file
-       netcheck config unset KEY        drop it from the file, so the layer below decides
-       netcheck config path
-Each KEY is also NETCHECK_<KEY> in the environment and --KEY on the command line.
+const configUsage = `usage: netwat config                  every setting, its value, and the layer that set it
+       netwat config get KEY          just the value
+       netwat config set KEY VALUE    write it to the config file
+       netwat config unset KEY        drop it from the file, so the layer below decides
+       netwat config path
+Each KEY is also NETWAT_<KEY> in the environment and --KEY on the command line.
 `
 
 func runConfig(args []string) int { return configCmd(os.Stdout, args, configPath(), os.Getenv) }
@@ -41,7 +41,7 @@ func configCmd(w io.Writer, args []string, path string, getenv func(string) stri
 		return 3
 	}
 	fail := func(code int, err error) int {
-		fmt.Fprintln(w, "netcheck config:", termsafe.Line(err.Error()))
+		fmt.Fprintln(w, "netwat config:", termsafe.Line(err.Error()))
 		return code
 	}
 	var x setting

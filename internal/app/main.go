@@ -1,4 +1,4 @@
-// netcheck — fast, never-wait network triage: reach → dns → local config.
+// netwat — fast, never-wait network triage: reach → dns → local config.
 // Everything runs concurrently; rows stream as they finish; a verdict closes.
 package app
 
@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 type Status string
@@ -98,14 +98,14 @@ func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, strings.Split(v, ",")...); return nil }
 
 // Main runs the CLI and returns its exit code. devN and bundleRev are link-time
-// stamps from cmd/netcheck (see version.go).
+// stamps from cmd/netwat (see version.go).
 func Main(args []string, devN, bundleRev string) int {
 	version = buildVersion(devN, bundleRev)
 	return cli(args)
 }
 
 func cli(args []string) int {
-	cmd := "netcheck" // bare: profile quick; only an explicit `check` means all
+	cmd := "netwat" // bare: profile quick; only an explicit `check` means all
 	if len(args) > 0 {
 		switch args[0] {
 		case "-V", "--version":
@@ -125,7 +125,7 @@ func cli(args []string) int {
 		return runCheck("phases", append([]string{cmd}, args...))
 	}
 	switch cmd {
-	case "netcheck", "check":
+	case "netwat", "check":
 		return runCheck(cmd, args)
 	case "history":
 		return runHistory(args)
@@ -138,7 +138,7 @@ func cli(args []string) int {
 	case "config":
 		return runConfig(args)
 	case "version":
-		fmt.Printf("netcheck %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("netwat %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 		return 0
 	case "help":
 		if len(args) > 0 && (args[0] == "select" || args[0] == "selection" || args[0] == "examples") {
@@ -149,14 +149,14 @@ func cli(args []string) int {
 		return 0
 	}
 	if findPlugin(cmd) == "" && looksLikeName(cmd) {
-		return runCheck("netcheck", append([]string{cmd}, args...)) // `netcheck github.com`
+		return runCheck("netwat", append([]string{cmd}, args...)) // `netwat github.com`
 	}
 	return runExternal(cmd, args)
 }
 
 // splitCommand finds the command word anywhere after leading flags
-// (`netcheck --no-log check dns`), skipping the values of flags that take one.
-// With no command word it returns "netcheck" (the bare default run).
+// (`netwat --no-log check dns`), skipping the values of flags that take one.
+// With no command word it returns "netwat" (the bare default run).
 func splitCommand(args []string) (string, []string) {
 	takesValue := map[string]bool{"t": true, "timeout": true, "name": true, "server": true, "profile": true,
 		"p": true, "order": true, "focus": true, "iface": true, "i": true, "phases": true, "place": true, "run": true, "since": true, "net": true}
@@ -177,11 +177,11 @@ func splitCommand(args []string) (string, []string) {
 		}
 		return a, rest
 	}
-	return "netcheck", args
+	return "netwat", args
 }
 
 // looksLikeName: a bare first word that is an IP or a dotted hostname is a name
-// to check, not a plugin, unless a netcheck-<word> plugin exists.
+// to check, not a plugin, unless a netwat-<word> plugin exists.
 func looksLikeName(s string) bool {
 	if _, err := netip.ParseAddr(s); err == nil {
 		return true
@@ -197,11 +197,11 @@ func looksLikeName(s string) bool {
 	return true
 }
 
-// findPlugin: ~/.config/netcheck/libexec/netcheck-<cmd> (owner-writable only), then PATH.
+// findPlugin: ~/.config/netwat/libexec/netwat-<cmd> (owner-writable only), then PATH.
 func findPlugin(cmd string) string {
-	bin := "netcheck-" + cmd
+	bin := "netwat-" + cmd
 	if h, err := os.UserHomeDir(); err == nil {
-		cand := filepath.Join(h, ".config", "netcheck", "libexec", bin)
+		cand := filepath.Join(h, ".config", "netwat", "libexec", bin)
 		if fi, err := os.Stat(cand); err == nil && fi.Mode()&0o111 != 0 && fi.Mode()&0o022 == 0 {
 			return cand // group/world-writable plugins are ignored
 		}
@@ -213,9 +213,9 @@ func findPlugin(cmd string) string {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `netcheck — never-wait network triage   (contract: docs/specs/cli.md)
+	fmt.Fprint(w, `netwat — never-wait network triage   (contract: docs/specs/cli.md)
 
-usage: netcheck [PHASES | command] [flags] [name...] [-- name...]
+usage: netwat [PHASES | command] [flags] [name...] [-- name...]
 
 phases   reach,dns,pub,net,wifi,arp   (run in that order; needs run silently)
   dns            one phase            reach,dns     a list
@@ -243,7 +243,7 @@ commands
   oui [path|update|clear]  the OUI vendor database: which file, fetch Wireshark's manuf, remove the cache
   config     every setting and the layer that set it;  config set KEY VALUE
   version
-  <other>    runs netcheck-<other> from ~/.config/netcheck/libexec or PATH
+  <other>    runs netwat-<other> from ~/.config/netwat/libexec or PATH
 
 flags
   -t, -timeout D       per-probe cap (default 2s); nothing waits longer
@@ -258,9 +258,9 @@ flags
   -explain             print each row's deeper command on its own line
   -place NAME          name the network this run was on (see: place -h)
   -w, -where[=POLICY]  ask the Location helper now, or auto|new|always|never (-no-where)
-  -q, -[no-]quiet      hide the # command hints (NETCHECK_QUIET, "quiet": true); -hints still wins
+  -q, -[no-]quiet      hide the # command hints (NETWAT_QUIET, "quiet": true); -hints still wins
   -[no-]log -[no-]hints -[no-]color -[no-]escalate (escalate: + on every part)
-                       every --KEY is also NETCHECK_<KEY> and a key in the config file
+                       every --KEY is also NETWAT_<KEY> and a key in the config file
                        precedence: built-in < config < env < flag
 
 exit: 0 ok · 1 warnings · 2 broken · 3 usage
@@ -270,7 +270,7 @@ exit: 0 ok · 1 warnings · 2 broken · 3 usage
 func runCheck(cmd string, args []string) int {
 	set, err := loadSettings(configPath(), os.Getenv)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck: config:", err)
+		fmt.Fprintln(os.Stderr, "netwat: config:", err)
 		return 3
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -348,7 +348,7 @@ func runCheck(cmd string, args []string) int {
 	}
 	names = append(names, tail...)
 	if o.Tags, err = parseTags(o.Tags); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		fmt.Fprintln(os.Stderr, "netwat:", err)
 		return 3
 	}
 	if *phasesFlag != "" {
@@ -357,7 +357,7 @@ func runCheck(cmd string, args []string) int {
 
 	if o.Place != "" {
 		if err := validPlace(o.Place); err != nil {
-			fmt.Fprintln(os.Stderr, "netcheck:", err)
+			fmt.Fprintln(os.Stderr, "netwat:", err)
 			return 3
 		}
 	}
@@ -397,7 +397,7 @@ func runCheck(cmd string, args []string) int {
 
 	switch {
 	case *only4 && *only6:
-		fmt.Fprintln(os.Stderr, "netcheck: -4 and -6 are mutually exclusive")
+		fmt.Fprintln(os.Stderr, "netwat: -4 and -6 are mutually exclusive")
 		return 3
 	case *only4:
 		set.SetFlag("family", "v4")
@@ -405,11 +405,11 @@ func runCheck(cmd string, args []string) int {
 		set.SetFlag("family", "v6")
 	}
 	if err := set.check(); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck:", termsafe.Line(err.Error()))
+		fmt.Fprintln(os.Stderr, "netwat:", termsafe.Line(err.Error()))
 		return 3
 	}
 	if len(set.Unknown) > 0 {
-		fmt.Fprintf(os.Stderr, "netcheck: %s: unknown settings ignored: %s (see: netcheck config)\n", set.Path, termsafe.Line(strings.Join(set.Unknown, " ")))
+		fmt.Fprintf(os.Stderr, "netwat: %s: unknown settings ignored: %s (see: netwat config)\n", set.Path, termsafe.Line(strings.Join(set.Unknown, " ")))
 	}
 	fam, _ := set.Str("family")
 	o.No4, o.No6 = fam == "v6", fam == "v4"
@@ -426,7 +426,7 @@ func runCheck(cmd string, args []string) int {
 			if err == nil {
 				err = fmt.Errorf("not a phase list: %q (phases: %s)", phaseTok, strings.Join(phaseOrder, ","))
 			}
-			fmt.Fprintln(os.Stderr, "netcheck:", err)
+			fmt.Fprintln(os.Stderr, "netwat:", err)
 			return 3
 		}
 		o.Sel = sel
@@ -451,7 +451,7 @@ func runCheck(cmd string, args []string) int {
 	o.Verbose = o.V >= 1
 	o.Profile, _ = set.Str("profile")
 	if o.Prof, err = resolveProfile(o.Profile, set.Profiles, o.No6); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		fmt.Fprintln(os.Stderr, "netwat:", err)
 		return 3
 	}
 	applyNo4(o.Prof, o.No4)
@@ -789,7 +789,7 @@ func verdict(rs []Result, o *Opts) Verdict {
 		case f["dns-sys"] == bad && f["dns-pub"] == bad && inet:
 			add(2, "IPs reachable but DNS fails everywhere — UDP/53 blocked or intercepted? try -tcp, or DoH")
 		case f["dns-sys"] == bad && f["dns-pub"] == good:
-			add(2, "public DNS works, system resolver doesn't — OS resolver/stub/VPN DNS config (netcheck info -v)")
+			add(2, "public DNS works, system resolver doesn't — OS resolver/stub/VPN DNS config (netwat info -v)")
 		case f["dns-sys"] == meh:
 			add(1, "system resolver slow")
 		}
@@ -820,7 +820,7 @@ func verdict(rs []Result, o *Opts) Verdict {
 			add(1, "public DNS fails over "+strings.Join(failTr, ", ")+" but works over "+strings.Join(okTr, ", ")+
 				" — that transport is blocked or intercepted on this network")
 		case f["dns-pub"] == bad && f["dns-sys"] == good:
-			add(1, "public resolvers unreachable directly, but the system path works — outbound DNS to the internet filtered? (netcheck dns:public -v)")
+			add(1, "public resolvers unreachable directly, but the system path works — outbound DNS to the internet filtered? (netwat dns:public -v)")
 		}
 		if f["dns-custom"] == bad {
 			var bads []string
@@ -840,14 +840,14 @@ func verdict(rs []Result, o *Opts) Verdict {
 	}
 	if o.Sections["pub"] {
 		if f["pub-agree"] == meh {
-			add(1, "public-IP methods disagree — a proxy or split path (netcheck pub -v)")
+			add(1, "public-IP methods disagree — a proxy or split path (netwat pub -v)")
 		}
 		if inet && f["pub-v4"] == bad {
 			add(1, "internet reachable but public IP lookup failed — DNS to whoami servers blocked or intercepted?")
 		}
 	}
 	if o.Sections["wifi"] && f["wifi"] == meh {
-		add(1, "Wi-Fi weak signal or not associated (netcheck wifi -v)")
+		add(1, "Wi-Fi weak signal or not associated (netwat wifi -v)")
 	}
 	if o.Sections["arp"] && f["gw-id"] == meh {
 		add(1, "no gateway MAC on the default interface — ARP not resolving the gateway")
@@ -885,22 +885,22 @@ func verdict(rs []Result, o *Opts) Verdict {
 }
 
 func runExternal(cmd string, args []string) int {
-	bin := "netcheck-" + cmd
+	bin := "netwat-" + cmd
 	path := findPlugin(cmd)
 	if path == "" {
-		fmt.Fprintf(os.Stderr, "netcheck: unknown command %q (no %s found)\n\n", cmd, bin)
+		fmt.Fprintf(os.Stderr, "netwat: unknown command %q (no %s found)\n\n", cmd, bin)
 		usage(os.Stderr)
 		return 3
 	}
 	c := exec.Command(path, args...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	c.Env = append(os.Environ(), "NETCHECK_VERSION="+version, "NETCHECK_LOG_FILE="+logFile(), "NETCHECK_DB="+dbPath())
+	c.Env = append(os.Environ(), "NETWAT_VERSION="+version, "NETWAT_LOG_FILE="+logFile(), "NETWAT_DB="+dbPath())
 	if err := c.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			return ee.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		fmt.Fprintln(os.Stderr, "netwat:", err)
 		return 3
 	}
 	return 0

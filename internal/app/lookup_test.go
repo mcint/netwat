@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 // A typed lookup's row: an answer summarises, NOERROR with no record of the

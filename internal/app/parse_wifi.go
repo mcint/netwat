@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 // redacted marks an SSID/BSSID that macOS withheld (no Location Services).

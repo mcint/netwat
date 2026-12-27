@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netwat/internal/store"
 )
 
 // Contract: docs/specs/cli.md § place. All MACs here are made up.
@@ -330,7 +330,7 @@ func TestPlaceMigratesOldHistory(t *testing.T) {
 	all := migrations
 	defer func() { migrations = all }()
 	s.Close()
-	t.Setenv("NETCHECK_DB", db+".v2")
+	t.Setenv("NETWAT_DB", db+".v2")
 	migrations = all[:2]
 	s, err = openHistory(db + ".v2")
 	if err != nil {
@@ -384,16 +384,16 @@ func TestPlaceLearnsFromOldRawOutput(t *testing.T) {
 	}
 }
 
-// fakeWhere installs a netcheck-where plugin in a temp HOME; no test asks for Location.
+// fakeWhere installs a netwat-where plugin in a temp HOME; no test asks for Location.
 func fakeWhere(t *testing.T, script string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	dir := filepath.Join(home, ".config", "netcheck", "libexec")
+	dir := filepath.Join(home, ".config", "netwat", "libexec")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "netcheck-where"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "netwat-where"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }

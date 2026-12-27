@@ -13,7 +13,7 @@ var update = flag.Bool("update", false, "rewrite golden files under testdata/")
 
 // TestExamples is the pre-registered intent for the selection grammar: every
 // example in selectionExamples parses (or fails) exactly as the golden file
-// says. The same table prints in `netcheck help select`.
+// says. The same table prints in `netwat help select`.
 // Refresh after an intended change: go test -run Examples -update
 func TestExamples(t *testing.T) {
 	var b bytes.Buffer
@@ -81,7 +81,7 @@ func TestHelpSelectOrdersShellSafeFirst(t *testing.T) {
 	var b bytes.Buffer
 	helpSelect(&b)
 	out := b.String()
-	safe, quoted := strings.Index(out, "netcheck dns:cf "), strings.Index(out, "netcheck 'dns:(cf,quad9):v4'")
+	safe, quoted := strings.Index(out, "netwat dns:cf "), strings.Index(out, "netwat 'dns:(cf,quad9):v4'")
 	if safe < 0 || quoted < 0 || safe > quoted {
 		t.Errorf("shell-safe examples must come before quoted ones:\n%s", out)
 	}

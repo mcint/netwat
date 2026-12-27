@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mcint/netcheck/internal/store"
+	"github.com/mcint/netwat/internal/store"
 )
 
 // isolate points every history path at a fresh temp dir: never the real state dir.
@@ -17,9 +17,9 @@ func isolate(t *testing.T) (state, db string) {
 	t.Helper()
 	state = t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
-	t.Setenv("NETCHECK_LOG_FILE", "")
-	t.Setenv("NETCHECK_DB", "")
-	return state, filepath.Join(state, "netcheck", "history.db")
+	t.Setenv("NETWAT_LOG_FILE", "")
+	t.Setenv("NETWAT_DB", "")
+	return state, filepath.Join(state, "netwat", "history.db")
 }
 
 func TestDBPath(t *testing.T) {
@@ -27,14 +27,14 @@ func TestDBPath(t *testing.T) {
 	if got := dbPath(); got != db {
 		t.Errorf("XDG: %s, want %s", got, db)
 	}
-	t.Setenv("NETCHECK_DB", filepath.Join(state, "x.db"))
+	t.Setenv("NETWAT_DB", filepath.Join(state, "x.db"))
 	if got := dbPath(); got != filepath.Join(state, "x.db") {
-		t.Errorf("NETCHECK_DB: %s", got)
+		t.Errorf("NETWAT_DB: %s", got)
 	}
-	t.Setenv("NETCHECK_DB", "")
+	t.Setenv("NETWAT_DB", "")
 	t.Setenv("XDG_STATE_HOME", "")
 	h, _ := os.UserHomeDir()
-	if got := dbPath(); got != filepath.Join(h, ".local", "state", "netcheck", "history.db") {
+	if got := dbPath(); got != filepath.Join(h, ".local", "state", "netwat", "history.db") {
 		t.Errorf("home: %s", got)
 	}
 }
@@ -42,13 +42,13 @@ func TestDBPath(t *testing.T) {
 // sampleJSONL is three v0.5 runs.jsonl records on two networks.
 const sampleJSONL = `{"ts":"2026-12-01T10:00:00Z","version":"0.5.0","os":"darwin","netid":"aa:bb:cc:00:00:01","dhcp_domain":"home.lan","dur_ms":812.5,"exit":0,"notes":["all good"],"results":[{"section":"dns","kind":"lookup","class":"system","name":"example.com","status":"ok","ms":12.3,"detail":"93.184.215.14"},{"section":"dns","kind":"lookup","class":"public","name":"example.com","target":"9.9.9.9","status":"ok","ms":20.4}]}
 not json, skipped like v0.5 did
-{"ts":"2026-12-01T11:30:00Z","version":"0.5.0","os":"darwin","netid":"aa:bb:cc:00:00:01","dhcp_domain":"home.lan","dur_ms":901,"exit":2,"notes":["public DNS works, system resolver doesn't — OS resolver/stub/VPN DNS config (netcheck info -v)"],"results":[{"section":"dns","kind":"lookup","class":"system","name":"example.com","status":"fail","detail":"timeout"},{"section":"dns","kind":"lookup","class":"public","name":"example.com","target":"9.9.9.9","status":"ok","ms":30}]}
+{"ts":"2026-12-01T11:30:00Z","version":"0.5.0","os":"darwin","netid":"aa:bb:cc:00:00:01","dhcp_domain":"home.lan","dur_ms":901,"exit":2,"notes":["public DNS works, system resolver doesn't — OS resolver/stub/VPN DNS config (netwat info -v)"],"results":[{"section":"dns","kind":"lookup","class":"system","name":"example.com","status":"fail","detail":"timeout"},{"section":"dns","kind":"lookup","class":"public","name":"example.com","target":"9.9.9.9","status":"ok","ms":30}]}
 {"ts":"2026-12-02T09:15:00Z","version":"0.5.0","os":"darwin","netid":"gw:10.0.0.1","dur_ms":500,"exit":1,"notes":["system resolver slow"],"results":[{"section":"dns","kind":"lookup","class":"system","name":"example.com","status":"warn","ms":350},{"section":"reach","kind":"tcp","class":"internet","fam":"4","name":"1.1.1.1:443","status":"ok","ms":9}]}
 `
 
 func writeSample(t *testing.T, state string) string {
 	t.Helper()
-	p := filepath.Join(state, "netcheck", "runs.jsonl")
+	p := filepath.Join(state, "netwat", "runs.jsonl")
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestSaveRunFailureIsNotFatal(t *testing.T) {
 	state, _ := isolate(t)
 	blocker := filepath.Join(state, "file")
 	os.WriteFile(blocker, nil, 0o600)
-	t.Setenv("NETCHECK_DB", filepath.Join(blocker, "h.db")) // parent is a file
+	t.Setenv("NETWAT_DB", filepath.Join(blocker, "h.db")) // parent is a file
 	if p := saveRun(sampleOpts(), nil, nil, Verdict{}, 0); p != "" {
 		t.Errorf("want \"\", got %q", p)
 	}
@@ -307,8 +307,8 @@ func TestHistoryDiff(t *testing.T) {
 func BenchmarkSaveRun(b *testing.B) {
 	state := b.TempDir()
 	b.Setenv("XDG_STATE_HOME", state)
-	b.Setenv("NETCHECK_LOG_FILE", "")
-	b.Setenv("NETCHECK_DB", "")
+	b.Setenv("NETWAT_LOG_FILE", "")
+	b.Setenv("NETWAT_DB", "")
 	var rs []Result
 	for i := 0; i < 40; i++ {
 		rs = append(rs, Result{Section: "dns", Kind: "lookup", Class: "system", Name: fmt.Sprintf("host%d.example.com", i),

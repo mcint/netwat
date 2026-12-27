@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 func TestParseArpDarwin(t *testing.T) {
@@ -133,7 +133,7 @@ func TestGatewayRow(t *testing.T) {
 	}
 	// no database: say so, and point at the command that fetches one
 	x = gatewayRow(gwView{fam: "4", ip: "192.0.2.1", iface: "en0", mac: "e8:2c:6d:00:00:01"})
-	if !strings.Contains(x.Detail, "e8:2c:6d (no OUI database)") || x.Cmd != "netcheck oui update" || x.Status != Info {
+	if !strings.Contains(x.Detail, "e8:2c:6d (no OUI database)") || x.Cmd != "netwat oui update" || x.Status != Info {
 		t.Errorf("no db %+v", x)
 	}
 	// a private MAC needs no database

@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mcint/netcheck/internal/dnswire"
+	"github.com/mcint/netwat/internal/dnswire"
 )
 
 // target: a public destination; the sets live in profile.go.
@@ -402,7 +402,7 @@ func resolverClass(s string) string {
 	return "os"
 }
 
-const canaryName = "netcheck-canary.invalid"
+const canaryName = "netwat-canary.invalid"
 
 func goResolver(server, network string, to time.Duration) *net.Resolver {
 	if network == "" {

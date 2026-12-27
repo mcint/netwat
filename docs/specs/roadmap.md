@@ -5,9 +5,9 @@ kind: spec
 status: draft; nothing here is built unless marked
 tldr: >
   Two directions that look alike but aren't. "What does this network offer?"
-  (DHCP, DNS, mDNS) extends `netcheck lan`. "What's wrong with this site?"
+  (DHCP, DNS, mDNS) extends `netwat lan`. "What's wrong with this site?"
   (HTTPS records, HSTS, certificates) is a different question, so it becomes
-  a separate component, netcheck-site.
+  a separate component, netwat-site.
 ---
 
 # Roadmap: LAN services, then sites
@@ -28,9 +28,9 @@ tldr: >
 - **mDNS and Avahi:** on macOS, use `dns-sd`, already a dependency; on Linux, `avahi-browse` when present. A stdlib fallback can send the query itself, since the DNS wire code exists. Service names often contain people's names, so they're stored like everything else but left out of any shareable report.
 - **Sources stay visible:** a name from mDNS, one from DNS and one from DHCP can disagree, and that's worth showing.
 
-## `netcheck-site`: what's wrong with this site
+## `netwat-site`: what's wrong with this site
 
-netcheck answers "is it my network?". Once that's a no, the question becomes "is it this site?", with different inputs (a URL), different timing and its own dependencies. By the test in [`growth.md`](../meta/growth.md) that's a component: `netcheck site example.com` runs `netcheck-site`.
+netwat answers "is it my network?". Once that's a no, the question becomes "is it this site?", with different inputs (a URL), different timing and its own dependencies. By the test in [`growth.md`](../meta/growth.md) that's a component: `netwat site example.com` runs `netwat-site`.
 
 | check | what it catches |
 |---|---|
@@ -42,7 +42,7 @@ netcheck answers "is it my network?". Once that's a no, the question becomes "is
 | HSTS preload list | the same, before the first visit; a whole top-level domain can be listed |
 | redirect chain, each hop | loops, and downgrades to `http` |
 
-- **Already possible:** `netcheck "dns(HTTPS):example.com"` shows the HTTPS record.
+- **Already possible:** `netwat "dns(HTTPS):example.com"` shows the HTTPS record.
 - **HSTS needs both checks.** The header is what the site says now; the preload list is what browsers ship. They can disagree, and removal from the list takes months to reach people.
 - **Preload lookup:** from a cached copy of the list, like the OUI file, not a per-domain web query that tells someone which site you're debugging.
 
@@ -50,4 +50,4 @@ netcheck answers "is it my network?". Once that's a no, the question becomes "is
 
 1. `lan dhcp`
 2. `lan mdns`, then `--services`
-3. `netcheck-site`, starting with HTTPS records and HSTS
+3. `netwat-site`, starting with HTTPS records and HSTS

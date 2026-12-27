@@ -157,12 +157,12 @@ func envMap(m map[string]string) func(string) string { return func(k string) str
 func TestOUIPathsOrder(t *testing.T) {
 	dir := t.TempDir()
 	fakeOUIRoots(t, dir)
-	env := map[string]string{"NETCHECK_OUI": "/x/custom.txt"}
+	env := map[string]string{"NETWAT_OUI": "/x/custom.txt"}
 	ps := Paths(envMap(env), "/home/u")
 	want := []string{
 		"/x/custom.txt",
-		"/home/u/.config/netcheck/oui.txt",
-		"/home/u/.cache/netcheck/manuf",
+		"/home/u/.config/netwat/oui.txt",
+		"/home/u/.cache/netwat/manuf",
 		filepath.Join(dir, "opt-homebrew", "share", "wireshark", "manuf"),
 		filepath.Join(dir, "opt-homebrew", "share", "arp-scan", "ieee-oui.txt"),
 		filepath.Join(dir, "opt-homebrew", "share", "nmap", "nmap-mac-prefixes"),
@@ -175,9 +175,9 @@ func TestOUIPathsOrder(t *testing.T) {
 	if strings.Join(ps, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(ps, "\n"), strings.Join(want, "\n"))
 	}
-	// XDG overrides move the config and cache entries; no NETCHECK_OUI, no entry
+	// XDG overrides move the config and cache entries; no NETWAT_OUI, no entry
 	ps = Paths(envMap(map[string]string{"XDG_CONFIG_HOME": "/xc", "XDG_CACHE_HOME": "/xk"}), "/home/u")
-	if ps[0] != "/xc/netcheck/oui.txt" || ps[1] != "/xk/netcheck/manuf" {
+	if ps[0] != "/xc/netwat/oui.txt" || ps[1] != "/xk/netwat/manuf" {
 		t.Errorf("xdg: %v", ps[:2])
 	}
 }
@@ -196,7 +196,7 @@ func TestOUISearchPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	fakeOUIRoots(t, dir)
 	home := filepath.Join(dir, "home")
-	env := map[string]string{"NETCHECK_OUI": filepath.Join(dir, "custom.txt")}
+	env := map[string]string{"NETWAT_OUI": filepath.Join(dir, "custom.txt")}
 	write := func(p, s string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -218,9 +218,9 @@ func TestOUISearchPrecedence(t *testing.T) {
 		filepath.Join(dir, "opt-homebrew", "share", "nmap", "nmap-mac-prefixes"),
 		filepath.Join(dir, "opt-homebrew", "share", "arp-scan", "ieee-oui.txt"),
 		filepath.Join(dir, "opt-homebrew", "share", "wireshark", "manuf"),
-		filepath.Join(home, ".cache", "netcheck", "manuf"),
-		filepath.Join(home, ".config", "netcheck", "oui.txt"),
-		env["NETCHECK_OUI"],
+		filepath.Join(home, ".cache", "netwat", "manuf"),
+		filepath.Join(home, ".config", "netwat", "oui.txt"),
+		env["NETWAT_OUI"],
 	}
 	for _, p := range steps {
 		write(p, nmapPrefixes)
@@ -229,10 +229,10 @@ func TestOUISearchPrecedence(t *testing.T) {
 		}
 	}
 	// a directory is not a database
-	if err := os.Remove(env["NETCHECK_OUI"]); err != nil {
+	if err := os.Remove(env["NETWAT_OUI"]); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(env["NETCHECK_OUI"], 0o755); err != nil {
+	if err := os.Mkdir(env["NETWAT_OUI"], 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := find(); got != steps[len(steps)-2] {
@@ -262,11 +262,11 @@ func TestOUIVendorsFrom(t *testing.T) {
 	}
 }
 
-// BenchmarkOUILookup: one pass over a manuf-sized file (set NETCHECK_OUI_BENCH
+// BenchmarkOUILookup: one pass over a manuf-sized file (set NETWAT_OUI_BENCH
 // to a real database to measure that instead).
 func BenchmarkOUILookup(b *testing.B) {
 	var db []byte
-	if p := os.Getenv("NETCHECK_OUI_BENCH"); p != "" {
+	if p := os.Getenv("NETWAT_OUI_BENCH"); p != "" {
 		var err error
 		if db, err = os.ReadFile(p); err != nil {
 			b.Fatal(err)

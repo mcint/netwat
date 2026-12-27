@@ -2,7 +2,7 @@ package app
 
 // One table of selection examples: the golden test (examples_test.go,
 // testdata/examples.golden) proves each parses as described, and
-// `netcheck help select` prints them, shell-safe forms first
+// `netwat help select` prints them, shell-safe forms first
 // (docs/specs/cli.md § Examples).
 
 import (
@@ -83,14 +83,14 @@ func exampleGolden(ex example) string {
 
 // helpSelect prints the examples: shell-safe first, then quoted, then errors.
 func helpSelect(w io.Writer) {
-	fmt.Fprintln(w, `netcheck selection — PHASES[(params)][:facet…][+], parts joined by ','
+	fmt.Fprintln(w, `netwat selection — PHASES[(params)][:facet…][+], parts joined by ','
   left scopes right: the phase decides what each later word means; each ':' narrows.
   phases: reach dns pub net wifi arp   (contract: docs/specs/cli.md § Selection)`)
 	section := func(title string, pick func(example) bool) {
 		fmt.Fprintln(w, "\n"+title)
 		for _, ex := range selectionExamples {
 			if pick(ex) {
-				fmt.Fprintf(w, "  %-36s %s\n", "netcheck "+shellForm(ex.Token), ex.Says)
+				fmt.Fprintf(w, "  %-36s %s\n", "netwat "+shellForm(ex.Token), ex.Says)
 			}
 		}
 	}
@@ -100,7 +100,7 @@ func helpSelect(w io.Writer) {
 	for _, ex := range selectionExamples {
 		if ex.Err {
 			_, _, err := parseSelection(ex.Token)
-			fmt.Fprintf(w, "  %-36s %s\n  %-36s   → %v\n", "netcheck "+shellForm(ex.Token), ex.Says, "", err)
+			fmt.Fprintf(w, "  %-36s %s\n  %-36s   → %v\n", "netwat "+shellForm(ex.Token), ex.Says, "", err)
 		}
 	}
 }

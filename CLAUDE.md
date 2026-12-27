@@ -1,11 +1,11 @@
 ---
-title: netcheck — agent orientation
+title: netwat — agent orientation
 date: 2026-12-10
 kind: guide
 tldr: Never-wait network triage CLI (Go, stdlib-only, macOS first). Contract is docs/specs/cli.md; private notes are in .intent/. jj colocated with git; Conventional Commits; spec before or with code; tests with every feature.
 ---
 
-# netcheck
+# netwat
 
 Never-wait network triage: every probe runs concurrently with a hard cap, rows stream, a verdict names the likely layer and the next step. macOS primary, Linux/WSL2 secondary. Successor to the user's zsh `~/.config/shell/netcheck.sh` (its output order is the reference default).
 
@@ -13,13 +13,13 @@ Never-wait network triage: every probe runs concurrently with a hard cap, rows s
 
 - `docs/specs/cli.md`: the CLI contract, as a Cartesian spec: top-level defaults plus per-command `Contrast:` lines. A deviation without a Contrast line is a spec bug.
 - `docs/refs/diagnosis-model.md`: layers, symptoms and the B0–B6 blast tags. The origin story and early backlog are private, in `.intent/refs/`.
-- `docs/meta/growth.md`: why the code is split the way it is, and when a part becomes its own `netcheck-<name>` binary.
+- `docs/meta/growth.md`: why the code is split the way it is, and when a part becomes its own `netwat-<name>` binary.
 
 ## Build / test
 
 ```sh
 go vet ./... && go test ./...
-go build -o ~/bin/netcheck ./cmd/netcheck
+go build -o ~/bin/netwat ./cmd/netwat
 ```
 
 The parser fixtures are hand-written. Real macOS captures go in `internal/app/testdata/`, with MACs and public IPs scrubbed.
@@ -27,7 +27,7 @@ The parser fixtures are hand-written. Real macOS captures go in `internal/app/te
 ## Rules
 
 1. **Never wait.** A new probe must not block another probe or extend the run past its cap. Ordering is a printer concern (reorder buffer), never a probe concern.
-2. **Stdlib-only core.** Anything heavy is a `netcheck-<cmd>` plugin speaking JSONL (JSON Lines). Don't use the Go `plugin` package.
+2. **Stdlib-only core.** Anything heavy is a `netwat-<cmd>` plugin speaking JSONL (JSON Lines). Don't use the Go `plugin` package.
 3. **Narrow first.** Any fix is dry-run by default and carries a blast tag B0–B6 (`docs/refs/diagnosis-model.md`). Probes have a footprint too: be gentle with LAN DNS.
 4. **Spec → test → code.** A user-visible change edits `docs/specs/cli.md` in the same commit or an earlier one. Parser changes ship with fixtures.
 5. **Commits:** Conventional with a scope (`feat(dns,print): …`), small, each passing vet and test.
@@ -37,7 +37,7 @@ The parser fixtures are hand-written. Real macOS captures go in `internal/app/te
 
 ## VCS
 
-The repo is jj colocated with git. Use `jj commit <paths> -m …` to land well-scoped changes. There is no remote yet.
+The repo is jj colocated with git. Use `jj commit <paths> -m …` to land well-scoped changes. `origin` is `github.com/mcint/netwat`; only `main` and topic branches go there.
 
 - **jj vs git norms:** `docs/refs/jj-vs-git.md`. Bookmarks don't auto-advance; move `main` with `jj bookmark set main -r @-`.
 - **Private intent** lives in `.intent/` (excluded via `.git/info/exclude`, never tracked or pushed). Read it for context. Don't copy its content into tracked files.

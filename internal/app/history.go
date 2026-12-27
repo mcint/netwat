@@ -17,24 +17,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mcint/netcheck/internal/store"
-	"github.com/mcint/netcheck/internal/termsafe"
+	"github.com/mcint/netwat/internal/store"
+	"github.com/mcint/netwat/internal/termsafe"
 )
 
 // ---------------------------------------------------------------- paths
 
 // logFile is the v0.5 JSONL log: now only an import source, and still
-// exported to plugins as NETCHECK_LOG_FILE for compatibility.
+// exported to plugins as NETWAT_LOG_FILE for compatibility.
 func logFile() string {
-	if p := os.Getenv("NETCHECK_LOG_FILE"); p != "" {
+	if p := os.Getenv("NETWAT_LOG_FILE"); p != "" {
 		return p
 	}
 	return filepath.Join(stateDir(), "runs.jsonl")
 }
 
-// dbPath is the history database: $NETCHECK_DB, else under the XDG state dir.
+// dbPath is the history database: $NETWAT_DB, else under the XDG state dir.
 func dbPath() string {
-	if p := os.Getenv("NETCHECK_DB"); p != "" {
+	if p := os.Getenv("NETWAT_DB"); p != "" {
 		return p
 	}
 	return filepath.Join(stateDir(), "history.db")
@@ -46,7 +46,7 @@ func stateDir() string {
 		h, _ := os.UserHomeDir()
 		base = filepath.Join(h, ".local", "state")
 	}
-	return filepath.Join(base, "netcheck")
+	return filepath.Join(base, "netwat")
 }
 
 // ---------------------------------------------------------------- record
@@ -113,7 +113,7 @@ func saveRun(o *Opts, ni *NetInfo, rs []Result, v Verdict, dur time.Duration) st
 	p := dbPath()
 	s, err := openHistory(p)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck: history:", err)
+		fmt.Fprintln(os.Stderr, "netwat: history:", err)
 		return ""
 	}
 	defer s.Close()
@@ -129,11 +129,11 @@ func saveRun(o *Opts, ni *NetInfo, rs []Result, v Verdict, dur time.Duration) st
 		raws = o.Raw.All()
 	}
 	if err := s.Exec(runStmts(rec, o.Profile, strings.Join(o.Phases, ","), raws)...); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck: history:", err)
+		fmt.Fprintln(os.Stderr, "netwat: history:", err)
 		return ""
 	}
 	if fi, err := os.Stat(p); err == nil && fi.Size() > bigDB {
-		fmt.Fprintf(os.Stderr, "netcheck: history %s is %.1f GiB (nothing is pruned)\n", p, float64(fi.Size())/(1<<30))
+		fmt.Fprintf(os.Stderr, "netwat: history %s is %.1f GiB (nothing is pruned)\n", p, float64(fi.Size())/(1<<30))
 	}
 	return p
 }
@@ -252,7 +252,7 @@ func openHistory(path string) (store.Store, error) {
 		return nil, err
 	}
 	if err := importOnce(s, logFile()); err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck: history: import:", err)
+		fmt.Fprintln(os.Stderr, "netwat: history: import:", err)
 	}
 	return s, nil
 }
@@ -348,7 +348,7 @@ func openExisting() (store.Store, error) {
 	_, errDB := os.Stat(p)
 	_, errLog := os.Stat(logFile())
 	if errDB != nil && errLog != nil {
-		return nil, fmt.Errorf("no history yet (%s) — run with -log or NETCHECK_LOG=1", p)
+		return nil, fmt.Errorf("no history yet (%s) — run with -log or NETWAT_LOG=1", p)
 	}
 	return openHistory(p)
 }
@@ -410,7 +410,7 @@ func historyCmd(w io.Writer, args []string) int {
 	}
 	s, err := openExisting()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck:", err)
+		fmt.Fprintln(os.Stderr, "netwat:", err)
 		return 1
 	}
 	defer s.Close()
@@ -420,7 +420,7 @@ func historyCmd(w io.Writer, args []string) int {
 	}
 	recs, err := loadRuns(s, limit)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "netcheck: history:", err)
+		fmt.Fprintln(os.Stderr, "netwat: history:", err)
 		return 1
 	}
 	if *byNet {

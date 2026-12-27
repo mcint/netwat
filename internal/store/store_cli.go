@@ -42,7 +42,7 @@ func openBackend(path string) (Store, error) {
 	cliOnce.Do(func() {
 		cliBin, cliErr = exec.LookPath("sqlite3")
 		if cliErr != nil {
-			cliErr = errors.New("history needs the sqlite3 CLI (>= 3.33) on PATH, and none was found: install sqlite3, or build netcheck with -tags modernc")
+			cliErr = errors.New("history needs the sqlite3 CLI (>= 3.33) on PATH, and none was found: install sqlite3, or build netwat with -tags modernc")
 			return
 		}
 		out, err := exec.Command(cliBin, "--version").Output()
@@ -52,7 +52,7 @@ func openBackend(path string) (Store, error) {
 		}
 		cliVer, cliErr = sqliteVersion(string(out))
 		if cliErr != nil {
-			cliErr = fmt.Errorf("%s: %w; install a newer sqlite3, or build netcheck with -tags modernc", cliBin, cliErr)
+			cliErr = fmt.Errorf("%s: %w; install a newer sqlite3, or build netwat with -tags modernc", cliBin, cliErr)
 		}
 	})
 	if cliErr != nil {

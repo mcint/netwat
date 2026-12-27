@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mcint/netcheck/internal/oui"
+	"github.com/mcint/netwat/internal/oui"
 )
 
 type neigh struct {
@@ -176,7 +176,7 @@ func gatewayRow(g gwView) Result {
 			parts = append(parts, oui.Prefix(g.mac)+" (unknown vendor)")
 		default:
 			parts = append(parts, oui.Prefix(g.mac)+" (no OUI database)")
-			x.Cmd = "netcheck oui update"
+			x.Cmd = "netwat oui update"
 		}
 	case strings.HasPrefix(g.iface, "utun") || strings.HasPrefix(g.iface, "ipsec") || strings.HasPrefix(g.iface, "ppp"):
 		parts = append(parts, "via "+g.iface+" (tunnel: no link-layer address)")

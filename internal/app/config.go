@@ -1,7 +1,7 @@
 package app
 
 // Layered settings (docs/specs/cli.md § Configuration layers):
-// built-in < config file < env (NETCHECK_<KEY>) < flag. Every layer can turn a
+// built-in < config file < env (NETWAT_<KEY>) < flag. Every layer can turn a
 // setting on or off; an empty env var counts as unset.
 
 import (
@@ -19,7 +19,7 @@ import (
 )
 
 // setting is one configurable key. The table drives every layer, validation
-// and `netcheck config`, so a key cannot exist in one place and not another.
+// and `netwat config`, so a key cannot exist in one place and not another.
 type setting struct {
 	Key, Default, Help string
 	Kind               string   // bool | enum | duration | count | list | text
@@ -122,7 +122,7 @@ func configPath() string {
 		h, _ := os.UserHomeDir()
 		base = filepath.Join(h, ".config")
 	}
-	return filepath.Join(base, "netcheck", "config.json")
+	return filepath.Join(base, "netwat", "config.json")
 }
 
 func loadSettings(path string, getenv func(string) string) (*Settings, error) {
@@ -177,7 +177,7 @@ func loadSettings(path string, getenv func(string) string) (*Settings, error) {
 	return s, nil
 }
 
-func envKey(key string) string { return "NETCHECK_" + strings.ToUpper(key) }
+func envKey(key string) string { return "NETWAT_" + strings.ToUpper(key) }
 
 // check canonicalises every layer's values. A value nobody can read is an
 // error naming its layer, never a silent default.
