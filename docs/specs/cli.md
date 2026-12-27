@@ -249,7 +249,7 @@ Background reading: `docs/research/2026-12-10-urn-scoping.md` (left-to-right sco
 - **Retention:** generous, and nothing is pruned by default. The footer notes when the database passes 1 GiB. Log rotation comes later.
 - **Migration:** v0.5 `runs.jsonl` is imported once, on first open.
 - **Backends** (decided 2026-12-10: both):
-  - **Default:** the `sqlite3` CLI (≥3.33 for `-json`; macOS bundles 3.43.2), run with `-safe -init /dev/null`, one transaction per run, and parameters bound by literal quoting. No Go dependencies. About 9.5ms per save.
+  - **Default:** the `sqlite3` CLI (≥3.33 for `-json`; macOS bundles 3.43.2), run with `-safe -init /dev/null` (results are read in `-quote` mode where `-json` loses control characters, as in Ubuntu 24.04's 3.45.1), one transaction per run, and parameters bound by literal quoting. No Go dependencies. About 9.5ms per save.
   - **`-tags modernc`:** `modernc.org/sqlite` (pure Go, no cgo), pinned to v1.36.0 to keep the `go 1.22` floor. About 1.6ms per save, and +4–6MB on the binary.
   - **Shared:** both sit behind one three-method `store` interface and one test suite, and a db written by one backend reads with the other.
   - **Raw output** is stored as TEXT. NUL and invalid UTF-8 become U+FFFD.

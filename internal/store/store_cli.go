@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ import (
 )
 
 // The sqlite3 CLI backend: one `sqlite3` process per Exec or Query, SQL on
-// stdin, results as -json on stdout. Values are bound by literal quoting
+// stdin, results as -json on stdout, or -quote where -json is broken. Values are bound by literal quoting
 // (bindLiterals), the one place this backend has to be careful.
 
 const storeBackend = "sqlite3-cli"
@@ -29,6 +30,7 @@ const cliTimeout = 10 * time.Second // whole process; SQLite's own busy wait is 
 type cliStore struct {
 	bin, path string
 	args      []string
+	quoted    bool // read results in -quote mode
 }
 
 var (
@@ -36,6 +38,7 @@ var (
 	cliBin  string
 	cliVer  [3]int
 	cliErr  error
+	cliQuot bool
 )
 
 func openBackend(path string) (Store, error) {
@@ -53,7 +56,9 @@ func openBackend(path string) (Store, error) {
 		cliVer, cliErr = sqliteVersion(string(out))
 		if cliErr != nil {
 			cliErr = fmt.Errorf("%s: %w; install a newer sqlite3, or build netwat with -tags modernc", cliBin, cliErr)
+			return
 		}
+		cliQuot = mangles(cliBin, cliVer)
 	})
 	if cliErr != nil {
 		return nil, cliErr
@@ -64,11 +69,26 @@ func openBackend(path string) (Store, error) {
 	}
 	// -init /dev/null: ignore ~/.sqliterc (it could change the output mode).
 	// -safe (3.37+): no .shell, .system, ATTACH or extensions, belt and braces.
-	args := []string{"-init", "/dev/null", "-batch", "-bail", "-json"}
+	args := []string{"-init", "/dev/null", "-batch", "-bail"}
 	if cliVer[0] > 3 || cliVer[1] >= 37 {
 		args = append(args, "-safe")
 	}
-	return &cliStore{bin: cliBin, path: abs, args: append(args, abs)}, nil
+	return &cliStore{bin: cliBin, path: abs, args: append(args, abs), quoted: cliQuot}, nil
+}
+
+// mangles reports whether this sqlite3 loses control characters in -json
+// output: 3.45.1 (Ubuntu 24.04) prints ESC as u001b, without the backslash,
+// which can't be told from the same letters. Asked, not assumed from the
+// version, except that releases before 3.44 are known to be fine.
+func mangles(bin string, ver [3]int) bool {
+	if ver[0] == 3 && ver[1] < 44 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "-init", "/dev/null", "-batch", "-json", ":memory:", "SELECT char(27) AS c").Output()
+	var r []struct{ C string }
+	return err != nil || json.Unmarshal(out, &r) != nil || len(r) != 1 || r[0].C != "\x1b"
 }
 
 var sqliteVerRe = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)`)
@@ -104,7 +124,7 @@ func (s *cliStore) Exec(stmts ...Stmt) error {
 		b.WriteString("\n;\n")
 	}
 	b.WriteString("COMMIT;\n")
-	_, err := s.run(b.String())
+	_, err := s.run(b.String(), "-json")
 	return err
 }
 
@@ -113,7 +133,15 @@ func (s *cliStore) Query(sql string, args ...any) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.run(".timeout 2000\n" + q + "\n;\n")
+	script := ".timeout 2000\n" + q + "\n;\n"
+	if s.quoted {
+		out, err := s.run(script, "-quote", "-header")
+		if err != nil {
+			return nil, err
+		}
+		return parseQuoted(out)
+	}
+	out, err := s.run(script, "-json")
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +171,94 @@ func (s *cliStore) Query(sql string, args ...any) ([]Row, error) {
 	return rows, nil
 }
 
-func (s *cliStore) run(script string) ([]byte, error) {
+// parseQuoted reads -quote -header output: a line of quoted column names, then
+// rows of SQL literals. Text is verbatim inside '…', with ” for a quote, so a
+// value may itself span lines.
+func parseQuoted(b []byte) ([]Row, error) {
+	bad := func(i int) error { return fmt.Errorf("sqlite3 -quote: unexpected output at byte %d", i) }
+	rows := []Row{}
+	var names []string
+	var vals []any
+	for i := 0; i < len(b); {
+		var v any
+		isText := b[i] == '\''
+		if isText || (b[i] == 'X' && i+1 < len(b) && b[i+1] == '\'') {
+			start := i
+			if !isText {
+				i++
+			}
+			var sb strings.Builder
+			for i++; ; i++ {
+				if i >= len(b) {
+					return nil, bad(start)
+				}
+				if b[i] == '\'' {
+					if i+1 < len(b) && b[i+1] == '\'' {
+						i++
+					} else {
+						break
+					}
+				}
+				sb.WriteByte(b[i])
+			}
+			i++
+			v = sb.String()
+			if !isText {
+				raw, err := hex.DecodeString(sb.String())
+				if err != nil {
+					return nil, bad(start)
+				}
+				v = string(raw)
+			}
+		} else {
+			start := i
+			for i < len(b) && b[i] != ',' && b[i] != '\n' {
+				i++
+			}
+			word := string(b[start:i])
+			if n, err := strconv.ParseInt(word, 10, 64); err == nil {
+				v = n
+			} else if f, err := strconv.ParseFloat(word, 64); err == nil {
+				v = f
+			} else if word != "NULL" {
+				return nil, bad(start)
+			}
+		}
+		if i >= len(b) || (b[i] != ',' && b[i] != '\n') || (names == nil && !isText) {
+			return nil, bad(i)
+		}
+		vals = append(vals, v)
+		end := b[i] == '\n'
+		i++
+		if !end {
+			if i >= len(b) {
+				return nil, bad(i)
+			}
+			continue
+		}
+		if names == nil {
+			for _, n := range vals {
+				names = append(names, n.(string))
+			}
+		} else {
+			if len(vals) != len(names) {
+				return nil, bad(i)
+			}
+			r := make(map[string]any, len(names))
+			for k, n := range names {
+				r[n] = vals[k]
+			}
+			rows = append(rows, Row{r})
+		}
+		vals = nil
+	}
+	return rows, nil
+}
+
+func (s *cliStore) run(script string, mode ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
-	c := exec.CommandContext(ctx, s.bin, s.args...)
+	c := exec.CommandContext(ctx, s.bin, append(mode, s.args...)...)
 	c.Stdin = strings.NewReader(script)
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
