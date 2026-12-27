@@ -13,6 +13,18 @@ import (
 	"time"
 )
 
+// pipeGrace is how long a killed command's children may hold our pipe open.
+const pipeGrace = 100 * time.Millisecond
+
+// command is exec.CommandContext that really ends with ctx. Killing a command
+// doesn't close the pipe if a child of it is still running (dash forks for
+// `sh -c`, for one), and Output would then wait for the child.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, name, args...)
+	c.WaitDelay = pipeGrace
+	return c
+}
+
 func recordRaw(ctx, cctx context.Context, argv []string, out string, err error, t0 time.Time) {
 	rl := rawFrom(ctx)
 	if rl == nil {
@@ -33,7 +45,7 @@ func shCap(ctx context.Context, cap time.Duration, name string, args ...string) 
 	cctx, cancel := context.WithTimeout(ctx, cap)
 	defer cancel()
 	t0 := time.Now()
-	b, err := exec.CommandContext(cctx, name, args...).Output()
+	b, err := command(cctx, name, args...).Output()
 	recordRaw(ctx, cctx, append([]string{name}, args...), string(b), err, t0)
 	return string(b), cctx.Err() != nil
 }
@@ -47,8 +59,7 @@ func shUntil(ctx context.Context, cap time.Duration, stop func(line string) bool
 	cctx, cancel := context.WithTimeout(ctx, cap)
 	defer cancel()
 	t0 := time.Now()
-	cmd := exec.CommandContext(cctx, name, args...)
-	cmd.WaitDelay = 100 * time.Millisecond
+	cmd := command(cctx, name, args...)
 	pipe, err := cmd.StdoutPipe()
 	if err == nil {
 		err = cmd.Start()

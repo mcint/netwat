@@ -56,3 +56,22 @@ func TestShCap(t *testing.T) {
 		t.Fatal("missing command produced output")
 	}
 }
+
+// A shell that forks (dash always; any shell with a second command) leaves a
+// child holding our pipe when it is killed. The cap must hold anyway.
+func TestCapHoldsWhenAChildKeepsThePipe(t *testing.T) {
+	script := []string{"-c", "sleep 6; echo late"}
+	for name, run := range map[string]func(){
+		"sh":    func() { sh(context.Background(), "sh", script...) },
+		"shCap": func() { shCap(context.Background(), 200*time.Millisecond, "sh", script...) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			t0 := time.Now()
+			run()
+			if d := time.Since(t0); d > 3*time.Second {
+				t.Errorf("returned after %v", d)
+			}
+		})
+	}
+}

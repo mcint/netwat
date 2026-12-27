@@ -191,7 +191,7 @@ func (r *Runner) ping(ctx context.Context, class string, t target) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, r.o.Timeout+300*time.Millisecond)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, argv[0], argv[1:]...).CombinedOutput()
+	out, err := command(cctx, argv[0], argv[1:]...).CombinedOutput()
 	m := rttRe.FindSubmatch(out)
 	switch {
 	case err == nil && m != nil:
@@ -822,7 +822,7 @@ func sh(ctx context.Context, name string, args ...string) string {
 	cctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	t0 := time.Now()
-	out, err := exec.CommandContext(cctx, name, args...).Output()
+	out, err := command(cctx, name, args...).Output()
 	if rl := rawFrom(ctx); rl != nil {
 		rc := RawCmd{Cmd: strings.Join(append([]string{name}, args...), " "), Out: string(out), MS: ms(time.Since(t0))}
 		if err != nil {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,12 +43,10 @@ func TestQuickIsQuad9Only(t *testing.T) {
 	if len(p.Reach) != 2 {
 		t.Errorf("quick reach = %v, want v4+v6", p.Reach)
 	}
-	if len(p.Captive) != 1 || p.Captive[0] != captiveDefault("darwin", nil) && p.Captive[0] != captiveDefault(goosForTest, nil) {
+	if len(p.Captive) != 1 || p.Captive[0] != captiveDefault(runtime.GOOS, os.ReadFile) {
 		t.Errorf("quick captive = %v", p.Captive)
 	}
 }
-
-const goosForTest = "darwin"
 
 func TestCaptiveDefault(t *testing.T) {
 	read := func(m map[string]string) func(string) ([]byte, error) {
