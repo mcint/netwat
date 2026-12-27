@@ -11,7 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
-        go: ["1.22.x", stable] # the go.mod floor, and current
+        go: [stable]
+        include: # the go.mod floor
+          - {os: ubuntu-latest, go: "1.22.x"}
+          # macOS 26 won't start programs without an LC_UUID, which Go's linker
+          # only writes since 1.24, so the floor is tested on the release before
+          - {os: macos-15, go: "1.22.x"}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -40,6 +40,11 @@ func TestQuotedModeMatchesJSON(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(a, b) {
 		t.Fatalf("err %v\n json %#v\nquote %#v", err, a, b)
 	}
+	// Control characters only where -quote is really used: 3.50 and later wrap
+	// them in unistr(…), and their -json is sound.
+	if !cliQuot {
+		return
+	}
 	for _, h := range hostile {
 		r, err := q.Query("SELECT ? AS s", h)
 		if err != nil || len(r) != 1 || r[0].RawUnsafeToPrint("s") != h {

@@ -26,6 +26,8 @@ go install github.com/mcint/netwat/cmd/netwat@latest
 
 Or from a checkout: `go build -o ~/bin/netwat ./cmd/netwat`. Run history uses the `sqlite3` command that ships with macOS; add `-tags modernc` to build SQLite in instead.
 
+Building needs Go 1.22 or newer; on macOS 26, Go 1.24 or newer.
+
 ## What you can ask
 
 | question | command |
